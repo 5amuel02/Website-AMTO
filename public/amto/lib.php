@@ -329,6 +329,25 @@ function amto_ensure_tables(): void {
         $DB->execute($sql);
     }
 
+    // 7e. Table: amto_attendance (Jadwal & Rekaman Presensi Kehadiran Kelas CeLOE: Hadir / Sakit / Alpa)
+    if (!$dbman->table_exists('amto_attendance')) {
+        $sql = "CREATE TABLE {amto_attendance} (
+            id BIGINT(10) NOT NULL AUTO_INCREMENT,
+            schedule_id BIGINT(10) NOT NULL DEFAULT 0,
+            batch_code VARCHAR(80) NOT NULL,
+            chapter_no VARCHAR(50) NOT NULL DEFAULT 'Bab 1',
+            session_date VARCHAR(30) NOT NULL,
+            userid BIGINT(10) NOT NULL DEFAULT 0,
+            username VARCHAR(100) NOT NULL,
+            fullname VARCHAR(200) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Hadir',
+            recorded_by VARCHAR(150) NOT NULL DEFAULT 'Instruktur TATC',
+            timemodified BIGINT(10) NOT NULL DEFAULT 0,
+            PRIMARY KEY (id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+        $DB->execute($sql);
+    }
+
     // 8. Table: amto_certificates (E-Sertifikat & Certificate of Recognition CASR Part 147 No. 147D-19)
     if (!$dbman->table_exists('amto_certificates')) {
         $sql = "CREATE TABLE {amto_certificates} (

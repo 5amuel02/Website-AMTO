@@ -394,6 +394,9 @@ echo amto_render_shared_styles();
                                         <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>" class="tatc-btn-red" style="padding:6px 10px; font-size:12px;">
                                             Kelola Silabus &amp; Materi
                                         </a>
+                                        <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>#jadwalPresensiSection" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px; background:#f0fdf4; color:#15803d !important; border-color:#86efac; font-weight:700;">
+                                            Jadwal &amp; Presensi Kelas
+                                        </a>
                                         <a href="/amto/registrasi.php?batch=<?php echo urlencode($s->batch_code); ?>" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px;">
                                             Pendaftar (<?php echo $reg_count; ?>)
                                         </a>
@@ -405,13 +408,23 @@ echo amto_render_shared_styles();
                                         </form>
                                     </div>
                                 <?php elseif ($role === 'instructor'): ?>
-                                    <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>" class="tatc-btn-red" style="padding:6px 12px; font-size:12px;">
-                                        Kelola Silabus &amp; Materi
-                                    </a>
+                                    <div class="d-flex flex-wrap gap-1">
+                                        <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>" class="tatc-btn-red" style="padding:6px 12px; font-size:12px;">
+                                            Kelola Silabus &amp; Materi
+                                        </a>
+                                        <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>#jadwalPresensiSection" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px; background:#f0fdf4; color:#15803d !important; border-color:#86efac; font-weight:700;">
+                                            Jadwal &amp; Presensi Kelas
+                                        </a>
+                                    </div>
                                 <?php elseif ($role === 'student' && isloggedin() && !isguestuser()): ?>
-                                    <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>" class="tatc-btn-red" style="padding:7px 14px; font-size:12.5px;">
-                                        Buka Kelas &amp; Silabus &rarr;
-                                    </a>
+                                    <div class="d-flex flex-wrap gap-1">
+                                        <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>" class="tatc-btn-red" style="padding:7px 14px; font-size:12.5px;">
+                                            Buka Kelas &amp; Silabus &rarr;
+                                        </a>
+                                        <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>#jadwalPresensiSection" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px; background:#f0fdf4; color:#15803d !important; border-color:#86efac; font-weight:700;">
+                                            Rekap Presensi Saya
+                                        </a>
+                                    </div>
                                 <?php else: ?>
                                     <?php if ($s->status === 'Open Registration'): ?>
                                         <a href="/amto/registrasi.php?schedule_id=<?php echo $s->id; ?>" class="tatc-btn-red" style="padding:7px 14px; font-size:12.5px;">

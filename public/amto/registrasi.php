@@ -323,19 +323,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_verify_reg && in_array($action
             exit;
             }
         } else {
-            $old_status = $reg->status;
-            $reg->status = 'rejected';
-            $reg->admin_notes = $notes !== '' ? $notes : 'Berkas prasyarat belum sesuai/kurang jelas. Mohon unggah ulang dokumen yang valid.';
-            $reg->verified_by = $USER->id;
-            $reg->timemodified = time();
-            $DB->update_record('amto_registrations', $reg);
-            if (function_exists('amto_log_audit_event')) {
-                amto_log_audit_event('REGISTRATION_REJECT', 'amto_registrations', $regid, "status: {$old_status} -> rejected", $reg->admin_notes);
-            }
+            if ($notes === '') {
+                $notice_msg = 'Wajib mengisi alasan penolakan / catatan revisi terlebih dahulu sebelum menolak pendaftaran peserta.';
+                $notice_type = 'danger';
+            } else {
+                $old_status = $reg->status;
+                $reg->status = 'rejected';
+                $reg->admin_notes = $notes;
+                $reg->verified_by = $USER->id;
+                $reg->timemodified = time();
+                $DB->update_record('amto_registrations', $reg);
+                if (function_exists('amto_sync_cross_db')) {
+                    amto_sync_cross_db(true);
+                }
+                if (function_exists('amto_log_audit_event')) {
+                    amto_log_audit_event('REGISTRATION_REJECT', 'amto_registrations', $regid, "status: {$old_status} -> rejected", $reg->admin_notes);
+                }
 
-            $msg = "Pendaftaran {$reg->registration_no} ({$reg->fullname}) telah ditandai Perlu Revisi / Ditolak.";
-            header('Location: /amto/registrasi.php?admin_msg=' . urlencode($msg));
-            exit;
+                $msg = "Pendaftaran {$reg->registration_no} ({$reg->fullname}) telah ditandai Perlu Revisi / Ditolak dengan alasan: \"{$notes}\".";
+                header('Location: /amto/registrasi.php?admin_msg=' . urlencode($msg));
+                exit;
+            }
         }
     }
 }
@@ -638,7 +646,7 @@ echo amto_render_shared_styles();
                                     <?php if ($is_audit_readonly): ?>
                                         <span class="tatc-doc-pill" title="SCP-06 / SCP-08: Role Anda bersifat Read-Only Audit / Teknis">Read-Only (<?php echo s(strtoupper($rbac_role)); ?>)</span>
                                     <?php else: ?>
-                                    <div class="d-flex flex-wrap gap-1">
+                                    <div id="actionBtns_<?php echo (int)$r->id; ?>" class="d-flex flex-wrap gap-1">
                                         <?php if ($r->status !== 'approved' && $r->status !== 'void'): ?>
                                         <form method="post" action="/amto/registrasi.php" style="display:inline;">
                                             <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
@@ -650,8 +658,8 @@ echo amto_render_shared_styles();
                                         </form>
                                         <?php endif; ?>
                                         <?php if ($r->status !== 'void'): ?>
-                                        <button type="button" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px; color:#b91c1c !important; border-color:#fecaca; background:#fef2f2;" onclick="var box=document.getElementById('rejectBox_<?php echo (int)$r->id; ?>'); box.style.display=(box.style.display==='none'?'block':'none'); var inp=document.getElementById('rejectInput_<?php echo (int)$r->id; ?>'); if(inp) inp.focus();">
-                                            <?php echo ($r->status === 'rejected') ? 'Edit Alasan Tolak' : 'Tolak / Revisi'; ?>
+                                        <button type="button" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px; color:#b91c1c !important; border-color:#fecaca; background:#fef2f2;" onclick="document.getElementById('actionBtns_<?php echo (int)$r->id; ?>').style.display='none'; var box=document.getElementById('rejectBox_<?php echo (int)$r->id; ?>'); box.style.display='block'; var inp=document.getElementById('rejectInput_<?php echo (int)$r->id; ?>'); if(inp) inp.focus();">
+                                            <?php echo ($r->status === 'rejected') ? 'Ubah Alasan Penolakan' : 'Tolak / Revisi'; ?>
                                         </button>
                                         <?php endif; ?>
                                         <?php if ($r->status !== 'void'): ?>
@@ -667,30 +675,32 @@ echo amto_render_shared_styles();
                                     </div>
 
                                     <?php if ($r->status !== 'void'): ?>
-                                    <div id="rejectBox_<?php echo (int)$r->id; ?>" style="display:none; margin-top:8px; padding:10px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; min-width:230px;">
-                                        <form method="post" action="/amto/registrasi.php">
+                                    <div id="rejectBox_<?php echo (int)$r->id; ?>" style="display:none; padding:12px; background:#fef2f2; border:1.5px solid #f87171; border-radius:10px; min-width:250px;">
+                                        <form method="post" action="/amto/registrasi.php" onsubmit="var v=document.getElementById('rejectInput_<?php echo (int)$r->id; ?>').value.trim(); if(!v){ alert('Harap isi alasan penolakan / revisi terlebih dahulu!'); return false; } return true;">
                                             <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
                                             <input type="hidden" name="action" value="reject">
                                             <input type="hidden" name="regid" value="<?php echo (int)$r->id; ?>">
-                                            <label style="display:block; font-size:11px; font-weight:800; color:#991b1b; margin-bottom:4px;">
-                                                Komentar / Alasan Penolakan *
+                                            <label style="display:block; font-size:11.5px; font-weight:800; color:#991b1b; margin-bottom:4px;">
+                                                Wajib Isi Alasan Penolakan / Revisi *
                                             </label>
-                                            <input
-                                                type="text"
+                                            <div style="font-size:11px; color:#7f1d1d; margin-bottom:6px;">
+                                                Status peserta belum akan berubah sebelum Anda mengisi alasan di bawah dan menekan <strong>Konfirmasi Tolak</strong>.
+                                            </div>
+                                            <textarea
                                                 id="rejectInput_<?php echo (int)$r->id; ?>"
                                                 name="admin_notes"
                                                 class="tatc-input"
-                                                style="padding:6px 10px; font-size:12px; margin-bottom:6px; background:#ffffff; border-color:#fca5a5;"
-                                                placeholder="Contoh: Ijazah palsu / KTP tidak sesuai..."
-                                                value="<?php echo ($r->status === 'rejected') ? s($r->admin_notes) : ''; ?>"
+                                                rows="2"
+                                                style="padding:7px 10px; font-size:12px; margin-bottom:8px; background:#ffffff; border-color:#fca5a5; width:100%;"
+                                                placeholder="Contoh: Scan Ijazah buram / KTP belum sesuai, mohon unggah ulang..."
                                                 required
-                                            >
+                                            ><?php echo ($r->status === 'rejected') ? s($r->admin_notes) : ''; ?></textarea>
                                             <div class="d-flex justify-content-end gap-1">
-                                                <button type="button" class="tatc-btn-outline" style="padding:4px 8px; font-size:11px;" onclick="document.getElementById('rejectBox_<?php echo (int)$r->id; ?>').style.display='none';">
+                                                <button type="button" class="tatc-btn-outline" style="padding:5px 10px; font-size:11.5px; background:#ffffff;" onclick="document.getElementById('rejectBox_<?php echo (int)$r->id; ?>').style.display='none'; document.getElementById('actionBtns_<?php echo (int)$r->id; ?>').style.display='flex';">
                                                     Batal
                                                 </button>
-                                                <button type="submit" class="tatc-btn-red" style="padding:4px 10px; font-size:11px;">
-                                                    Simpan &amp; Tolak
+                                                <button type="submit" class="tatc-btn-red" style="padding:5px 12px; font-size:11.5px;">
+                                                    Konfirmasi Tolak &amp; Kirim Alasan
                                                 </button>
                                             </div>
                                         </form>

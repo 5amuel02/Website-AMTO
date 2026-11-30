@@ -168,11 +168,33 @@ echo amto_render_shared_styles();
             </div>
         </div>
         <div class="tatc-stat-card">
+            <?php
+            $att_pct_display = 100;
+            if ($is_student && $DB->get_manager()->table_exists('amto_attendance')) {
+                $my_atts = $DB->get_records_select(
+                    'amto_attendance',
+                    'userid = :uid OR LOWER(username) = LOWER(:un)',
+                    ['uid' => $USER->id, 'un' => $USER->username]
+                );
+                if (!empty($my_atts)) {
+                    $hadir_c = 0;
+                    foreach ($my_atts as $ma) {
+                        if ($ma->status === 'Hadir') {
+                            $hadir_c++;
+                        }
+                    }
+                    $att_pct_display = (int)round(($hadir_c / count($my_atts)) * 100);
+                }
+            }
+            $att_ok = ($att_pct_display >= 80);
+            ?>
             <div>
                 <div class="tatc-stat-label">2. Presensi Kelas &amp; Hangar (&ge;80%)</div>
-                <div class="tatc-stat-value" style="color:#15803d; font-size:18px;">100% TERPENUHI</div>
+                <div class="tatc-stat-value" style="color:<?php echo $att_ok ? '#15803d' : '#b91c1c'; ?>; font-size:18px;">
+                    <?php echo $att_pct_display; ?>% <?php echo $att_ok ? 'TERPENUHI' : 'BELUM TERPENUHI'; ?>
+                </div>
             </div>
-            <div class="tatc-stat-icon" style="background:#dcfce7; color:#15803d;">
+            <div class="tatc-stat-icon" style="background:<?php echo $att_ok ? '#dcfce7' : '#fee2e2'; ?>; color:<?php echo $att_ok ? '#15803d' : '#b91c1c'; ?>;">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             </div>
         </div>

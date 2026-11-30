@@ -16,6 +16,7 @@ $PAGE->set_heading('Kelas & Silabus Materi Pelatihan');
 $role = amto_current_role();
 $rbac_role = amto_current_rbac_role();
 $can_manage = in_array($rbac_role, ['admin', 'trainingmanager', 'instructor', 'assessor'], true);
+$can_take_attendance = in_array($rbac_role, ['instructor', 'trainingmanager', 'admin'], true);
 
 $action = optional_param('action', '', PARAM_ALPHANUMEXT);
 $class_id = optional_param('class_id', 0, PARAM_INT);
@@ -368,6 +369,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
             exit;
         }
     }
+
+    // 9. Simpan Presensi Kehadiran Kelas per Bab/Pertemuan (Khusus Pengajar / Training Manager / Admin: Hadir, Sakit, Alpa)
+    if ($action === 'save_attendance' && $can_take_attendance) {
+        $target_class_id = required_param('target_class_id', PARAM_INT);
+        $batch_code = trim(optional_param('batch_code', '', PARAM_TEXT));
+        $chapter_no = trim(optional_param('chapter_no', 'Bab 1', PARAM_TEXT));
+        $session_date = trim(optional_param('session_date', date('Y-m-d'), PARAM_TEXT));
+        $statuses = isset($_POST['att_status']) && is_array($_POST['att_status']) ? $_POST['att_status'] : [];
+        $usernames = isset($_POST['att_username']) && is_array($_POST['att_username']) ? $_POST['att_username'] : [];
+        $fullnames = isset($_POST['att_fullname']) && is_array($_POST['att_fullname']) ? $_POST['att_fullname'] : [];
+
+        $allowed_att = ['Hadir', 'Sakit', 'Alpa'];
+        $saved_cnt = 0;
+        foreach ($statuses as $uid_key => $raw_st) {
+            $uid = (int)$uid_key;
+            $st_clean = in_array($raw_st, $allowed_att, true) ? $raw_st : 'Hadir';
+            $uname_val = isset($usernames[$uid_key]) ? clean_param($usernames[$uid_key], PARAM_TEXT) : 'peserta';
+            $fname_val = isset($fullnames[$uid_key]) ? clean_param($fullnames[$uid_key], PARAM_TEXT) : 'Peserta';
+
+            $existing_att = $DB->get_record_select(
+                'amto_attendance',
+                'schedule_id = :sid AND LOWER(chapter_no) = LOWER(:cno) AND (userid = :uid OR LOWER(username) = LOWER(:un))',
+                ['sid' => $target_class_id, 'cno' => $chapter_no, 'uid' => $uid, 'un' => $uname_val],
+                '*',
+                IGNORE_MULTIPLE
+            );
+            if ($existing_att) {
+                $existing_att->status       = $st_clean;
+                $existing_att->session_date = $session_date;
+                $existing_att->recorded_by  = fullname($USER);
+                $existing_att->timemodified = time();
+                $DB->update_record('amto_attendance', $existing_att);
+            } else {
+                $na = new stdClass();
+                $na->schedule_id  = $target_class_id;
+                $na->batch_code   = $batch_code;
+                $na->chapter_no   = $chapter_no;
+                $na->session_date = $session_date;
+                $na->userid       = $uid;
+                $na->username     = $uname_val;
+                $na->fullname     = $fname_val;
+                $na->status       = $st_clean;
+                $na->recorded_by  = fullname($USER);
+                $na->timemodified = time();
+                $DB->insert_record('amto_attendance', $na);
+            }
+            $saved_cnt++;
+        }
+        if (function_exists('amto_log_audit_event')) {
+            amto_log_audit_event('ATTENDANCE_RECORDED', 'amto_attendance', $target_class_id, "chapter={$chapter_no}, count={$saved_cnt}", "Recorded class attendance (Hadir/Sakit/Alpa) for {$chapter_no} by " . fullname($USER));
+        }
+        $m = "Presensi kehadiran peserta untuk pertemuan {$chapter_no} (Tanggal: {$session_date}) berhasil disimpan.";
+        header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m) . '#jadwalPresensiSection');
+        exit;
+    }
 }
 
 $raw_schedules = $DB->get_records('amto_schedules', null, 'id DESC');
@@ -666,6 +722,51 @@ echo amto_render_shared_styles();
             $class_assignments[] = $asg;
         }
     }
+
+    // Fetch enrolled/approved students for this class (for CeLOE Attendance dropdown table)
+    $enrolled_regs = $DB->get_records_select(
+        'amto_registrations',
+        '(schedule_id = :sid OR schedule_id = 0) AND status = \'approved\'',
+        ['sid' => $selected_class->id],
+        'fullname ASC'
+    );
+    $class_participants = [];
+    $seen_p_unames = [];
+    foreach ($enrolled_regs as $er) {
+        $uk = strtolower(trim($er->username));
+        if ($uk === '' || isset($seen_p_unames[$uk])) {
+            continue;
+        }
+        $seen_p_unames[$uk] = true;
+        $uid_val = (int)$er->userid;
+        if ($uid_val <= 0) {
+            $mu = $DB->get_record('user', ['username' => $uk, 'deleted' => 0]);
+            $uid_val = $mu ? (int)$mu->id : (1000 + (int)$er->id);
+        }
+        $class_participants[$uid_val] = (object)[
+            'userid'          => $uid_val,
+            'username'        => $er->username,
+            'fullname'        => $er->fullname,
+            'registration_no' => $er->registration_no,
+            'organization'    => $er->organization,
+        ];
+    }
+
+    // Fetch all recorded attendance rows for this class
+    $class_attendance = $DB->get_records('amto_attendance', ['schedule_id' => $selected_class->id], 'id ASC');
+    $att_by_chapter_user = [];
+    $att_stats_by_user = [];
+    foreach ($class_attendance as $att) {
+        $ck = strtolower(trim($att->chapter_no));
+        $uk = strtolower(trim($att->username));
+        $att_by_chapter_user[$ck][$uk] = $att;
+        if (!isset($att_stats_by_user[$uk])) {
+            $att_stats_by_user[$uk] = ['Hadir' => 0, 'Sakit' => 0, 'Alpa' => 0, 'Total' => 0];
+        }
+        $st = in_array($att->status, ['Hadir', 'Sakit', 'Alpa'], true) ? $att->status : 'Hadir';
+        $att_stats_by_user[$uk][$st]++;
+        $att_stats_by_user[$uk]['Total']++;
+    }
     ?>
 
     <!-- LEVEL 2: HALAMAN SILABUS KELAS BERJENJANG (ALA CeLOE LMS TELKOM UNIVERSITY) -->
@@ -690,6 +791,10 @@ echo amto_render_shared_styles();
             </p>
         </div>
         <div class="d-flex flex-wrap gap-2">
+            <a href="#jadwalPresensiSection" class="tatc-btn-outline" style="background: rgba(255,255,255,0.16); color:#fff !important; border-color: rgba(255,255,255,0.35); font-weight:700;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                <span>Jadwal &amp; Presensi Kelas</span>
+            </a>
             <?php if ($can_manage): ?>
             <button type="button" class="tatc-btn-outline" style="background:#ffffff; color:#b91c1c !important; border:none; font-weight:800;" onclick="var f=document.getElementById('tatcCreateBabPanel'); f.style.display = (f.style.display==='none' ? 'block' : 'none');">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -829,16 +934,19 @@ echo amto_render_shared_styles();
 
                         <?php if ($can_manage): ?>
                             <div class="d-flex flex-wrap gap-1 align-items-center">
-                                <button type="button" class="tatc-btn-red" style="padding: 6px 12px; font-size: 12px;" onclick="var d=document.getElementById('addMatDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addExDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('editChDrawer_<?php echo $cid; ?>').style.display='none';">
+                                <button type="button" class="tatc-btn-red" style="padding: 6px 12px; font-size: 12px;" onclick="var d=document.getElementById('addMatDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addExDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('attDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('editChDrawer_<?php echo $cid; ?>').style.display='none';">
                                     + Tambah Materi
                                 </button>
-                                <button type="button" class="tatc-btn-outline" style="padding: 6px 12px; font-size: 12px; border-color:#f59e0b; color:#b45309 !important; background:#fffbeb; font-weight:700;" onclick="var d=document.getElementById('addExDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('editChDrawer_<?php echo $cid; ?>').style.display='none';">
+                                <button type="button" class="tatc-btn-outline" style="padding: 6px 12px; font-size: 12px; border-color:#f59e0b; color:#b45309 !important; background:#fffbeb; font-weight:700;" onclick="var d=document.getElementById('addExDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('attDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('editChDrawer_<?php echo $cid; ?>').style.display='none';">
                                     + Buat Quiz / Ujian
                                 </button>
-                                <button type="button" class="tatc-btn-outline" style="padding: 6px 12px; font-size: 12px; border-color:#8b5cf6; color:#6d28d9 !important; background:#f5f3ff; font-weight:700;" onclick="var d=document.getElementById('addAsgDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addExDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('editChDrawer_<?php echo $cid; ?>').style.display='none';">
+                                <button type="button" class="tatc-btn-outline" style="padding: 6px 12px; font-size: 12px; border-color:#8b5cf6; color:#6d28d9 !important; background:#f5f3ff; font-weight:700;" onclick="var d=document.getElementById('addAsgDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addExDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('attDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('editChDrawer_<?php echo $cid; ?>').style.display='none';">
                                     + Buat Assignment
                                 </button>
-                                <button type="button" class="tatc-btn-outline" style="padding: 6px 10px; font-size: 12px; color:#1d4ed8 !important; border-color:#bfdbfe; background:#eff6ff;" onclick="var d=document.getElementById('editChDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addExDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none';">
+                                <button type="button" class="tatc-btn-outline" style="padding: 6px 12px; font-size: 12px; border-color:#22c55e; color:#15803d !important; background:#f0fdf4; font-weight:700;" onclick="var d=document.getElementById('attDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addExDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('editChDrawer_<?php echo $cid; ?>').style.display='none';">
+                                    Presensi Peserta (<?php echo s($ch->chapter_no); ?>)
+                                </button>
+                                <button type="button" class="tatc-btn-outline" style="padding: 6px 10px; font-size: 12px; color:#1d4ed8 !important; border-color:#bfdbfe; background:#eff6ff;" onclick="var d=document.getElementById('editChDrawer_<?php echo $cid; ?>'); d.style.display=(d.style.display==='none'?'block':'none'); document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addExDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none'; document.getElementById('attDrawer_<?php echo $cid; ?>').style.display='none';">
                                     Edit Bab
                                 </button>
                                 <form method="post" action="/amto/repository.php?class_id=<?php echo (int)$selected_class->id; ?>" style="display:inline;" onsubmit="return confirm('Hapus <?php echo s($ch->chapter_no); ?> beserta seluruh materi & ujian di dalamnya?');">
@@ -999,7 +1107,80 @@ echo amto_render_shared_styles();
                                 </form>
                             </div>
 
-                            <!-- DRAWER 3: FORM EDIT BAB -->
+                            <!-- DRAWER 3B: FORM INLINE PRESENSI KEHADIRAN PESERTA DI DALAM BAB INI (DROPDOWN: HADIR / SAKIT / ALPA) -->
+                            <?php $ch_ck = strtolower(trim($ch->chapter_no)); ?>
+                            <div id="attDrawer_<?php echo $cid; ?>" class="celoe-inline-drawer" style="display:none; background:#f0fdf4; border-color:#86efac;">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+                                    <div style="font-weight:800; color:#14532d; font-size:14px;">
+                                        Jadwal &amp; Input Presensi Peserta — <?php echo s($ch->chapter_no); ?> (<?php echo s($ch->title); ?>)
+                                    </div>
+                                    <span class="tatc-doc-pill" style="margin:0; background:#dcfce7; color:#15803d; font-weight:700;">Dropdown CeLOE: Hadir / Sakit / Alpa</span>
+                                </div>
+                                <form method="post" action="/amto/repository.php?class_id=<?php echo (int)$selected_class->id; ?>">
+                                    <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
+                                    <input type="hidden" name="action" value="save_attendance">
+                                    <input type="hidden" name="target_class_id" value="<?php echo (int)$selected_class->id; ?>">
+                                    <input type="hidden" name="batch_code" value="<?php echo s($selected_class->batch_code); ?>">
+                                    <input type="hidden" name="chapter_no" value="<?php echo s($ch->chapter_no); ?>">
+
+                                    <div class="d-flex align-items-center gap-2 mb-2">
+                                        <label style="font-size:12.5px; font-weight:700; color:#14532d; margin:0;">Tanggal Pertemuan <?php echo s($ch->chapter_no); ?>:</label>
+                                        <input type="date" name="session_date" class="tatc-input" style="padding:5px 10px; font-size:12.5px; width:160px; background:#ffffff;" value="<?php echo date('Y-m-d'); ?>">
+                                    </div>
+
+                                    <div class="tatc-table-wrap mb-3" style="background:#ffffff; border-radius:10px; border:1px solid #bbf7d0;">
+                                        <table class="tatc-table" style="margin:0;">
+                                            <thead>
+                                                <tr>
+                                                    <th>Nama Peserta &amp; No. Registrasi</th>
+                                                    <th>Instansi</th>
+                                                    <th style="width:200px;">Status Kehadiran (Dropdown)</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <?php if (empty($class_participants)): ?>
+                                                    <tr>
+                                                        <td colspan="3" style="text-align:center; padding:14px; color:#64748b;">Belum ada peserta berstatus Approved di kelas ini.</td>
+                                                    </tr>
+                                                <?php else: ?>
+                                                    <?php foreach ($class_participants as $cp): ?>
+                                                        <?php
+                                                        $p_uk = strtolower(trim($cp->username));
+                                                        $cur_att = $att_by_chapter_user[$ch_ck][$p_uk] ?? null;
+                                                        $cur_st = $cur_att ? $cur_att->status : 'Hadir';
+                                                        ?>
+                                                        <tr>
+                                                            <td>
+                                                                <strong><?php echo s($cp->fullname); ?></strong>
+                                                                <span style="font-size:11.5px; color:#64748b; margin-left:6px;">(<?php echo s($cp->registration_no); ?>)</span>
+                                                                <input type="hidden" name="att_username[<?php echo (int)$cp->userid; ?>]" value="<?php echo s($cp->username); ?>">
+                                                                <input type="hidden" name="att_fullname[<?php echo (int)$cp->userid; ?>]" value="<?php echo s($cp->fullname); ?>">
+                                                            </td>
+                                                            <td style="font-size:12.5px;"><?php echo s($cp->organization); ?></td>
+                                                            <td>
+                                                                <select name="att_status[<?php echo (int)$cp->userid; ?>]" class="tatc-select" style="padding:6px 10px; font-weight:700; font-size:12.5px;">
+                                                                    <option value="Hadir" <?php echo ($cur_st === 'Hadir') ? 'selected' : ''; ?>>Hadir</option>
+                                                                    <option value="Sakit" <?php echo ($cur_st === 'Sakit') ? 'selected' : ''; ?>>Sakit</option>
+                                                                    <option value="Alpa" <?php echo ($cur_st === 'Alpa') ? 'selected' : ''; ?>>Alpa</option>
+                                                                </select>
+                                                            </td>
+                                                        </tr>
+                                                    <?php endforeach; ?>
+                                                <?php endif; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div class="d-flex justify-content-end gap-2">
+                                        <button type="button" class="tatc-btn-outline" style="padding:6px 12px; font-size:12px;" onclick="document.getElementById('attDrawer_<?php echo $cid; ?>').style.display='none';">Tutup</button>
+                                        <?php if ($can_take_attendance && !empty($class_participants)): ?>
+                                            <button type="submit" class="tatc-btn-red" style="padding:6px 14px; font-size:12.5px; background:#15803d;">Simpan Presensi <?php echo s($ch->chapter_no); ?></button>
+                                        <?php endif; ?>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <!-- DRAWER 4: FORM EDIT BAB -->
                             <div id="editChDrawer_<?php echo $cid; ?>" class="celoe-inline-drawer" style="display:none; background:#eff6ff; border-color:#bfdbfe;">
                                 <div style="font-weight:800; color:#1e3a8a; font-size:14px; margin-bottom:10px;">
                                     Edit Informasi <?php echo s($ch->chapter_no); ?>
@@ -1270,6 +1451,226 @@ echo amto_render_shared_styles();
                     </div>
                 </div>
             <?php endforeach; ?>
+        <?php endif; ?>
+    </div>
+
+    <!-- PANEL JADWAL & REKAMAN PRESENSI KELAS ALA CeLOE LMS TELKOM UNIVERSITY (DROPDOWN: HADIR / SAKIT / ALPA) -->
+    <?php
+    $sel_att_bab = optional_param('att_bab', !empty($class_chapters) ? reset($class_chapters)->chapter_no : 'Bab 1', PARAM_TEXT);
+    $bab_list_for_att = [];
+    if (!empty($class_chapters)) {
+        foreach ($class_chapters as $cch) {
+            $bab_list_for_att[$cch->chapter_no] = $cch->chapter_no . ' – ' . $cch->title;
+        }
+    } else {
+        $bab_list_for_att['Bab 1'] = 'Bab 1 (Pertemuan 1)';
+    }
+    if (!isset($bab_list_for_att[$sel_att_bab])) {
+        $sel_att_bab = array_key_first($bab_list_for_att);
+    }
+    $sel_ck = strtolower(trim($sel_att_bab));
+    ?>
+    <div id="jadwalPresensiSection" class="tatc-panel" style="border: 2px solid #bbf7d0;">
+        <div class="tatc-panel-header">
+            <div>
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <span class="tatc-badge tatc-badge-approved">PRESENSI KEHADIRAN KELAS (CeLOE ATTENDANCE)</span>
+                    <span class="tatc-doc-pill" style="margin:0;">Syarat Lulus CASR Part 147: Kehadiran &ge; 80%</span>
+                </div>
+                <h2 class="tatc-panel-title">
+                    <?php echo $can_take_attendance ? 'Input & Jadwal Presensi Peserta (Hadir / Sakit / Alpa)' : 'Jadwal & Rekapitulasi Presensi Kehadiran Saya'; ?>
+                </h2>
+                <p class="tatc-panel-sub">
+                    <?php if ($can_take_attendance): ?>
+                        Pilih pertemuan/Bab di bawah ini, lalu gunakan <strong>Dropdown Status Kehadiran (Hadir / Sakit / Alpa)</strong> untuk mengabsen masing-masing peserta di kelas <strong><?php echo s($selected_class->program_name); ?></strong>.
+                    <?php else: ?>
+                        Rekaman status kehadiran Anda (<strong>Hadir</strong>, <strong>Sakit</strong>, atau <strong>Alpa</strong>) pada setiap pertemuan/Bab yang dicatat oleh Pengajar.
+                    <?php endif; ?>
+                </p>
+            </div>
+
+            <!-- PILIH PERTEMUAN / BAB UNTUK PRESENSI -->
+            <div class="d-flex flex-wrap gap-1 align-items-center">
+                <?php foreach ($bab_list_for_att as $b_no => $b_label): ?>
+                    <a href="/amto/repository.php?class_id=<?php echo (int)$selected_class->id; ?>&amp;att_bab=<?php echo urlencode($b_no); ?>#jadwalPresensiSection"
+                       class="<?php echo (strcasecmp($sel_att_bab, $b_no) === 0) ? 'tatc-btn-red' : 'tatc-btn-outline'; ?>"
+                       style="padding: 6px 12px; font-size: 12px;">
+                        Presensi <?php echo s($b_no); ?>
+                    </a>
+                <?php endforeach; ?>
+            </div>
+        </div>
+
+        <?php if ($role === 'student'): ?>
+            <?php
+            $my_uk = strtolower(trim($USER->username));
+            $my_stats = $att_stats_by_user[$my_uk] ?? ['Hadir' => 0, 'Sakit' => 0, 'Alpa' => 0, 'Total' => 0];
+            $my_pct = ($my_stats['Total'] > 0) ? (int)round(($my_stats['Hadir'] / $my_stats['Total']) * 100) : 100;
+            ?>
+            <div style="display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px; padding:12px 16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; align-items:center; justify-content:space-between;">
+                <div class="d-flex flex-wrap gap-3 align-items-center">
+                    <div><strong style="color:#15803d;">Hadir: <?php echo $my_stats['Hadir']; ?></strong> Pertemuan</div>
+                    <div><strong style="color:#b45309;">Sakit: <?php echo $my_stats['Sakit']; ?></strong> Pertemuan</div>
+                    <div><strong style="color:#b91c1c;">Alpa: <?php echo $my_stats['Alpa']; ?></strong> Pertemuan</div>
+                </div>
+                <div>
+                    Persentase Kehadiran Saya:
+                    <span class="tatc-badge <?php echo ($my_pct >= 80) ? 'tatc-badge-approved' : 'tatc-badge-rejected'; ?>" style="font-size:13px; margin-left:6px;">
+                        <?php echo $my_pct; ?>% <?php echo ($my_pct >= 80) ? '(Memenuhi Syarat >= 80%)' : '(Kurang dari 80%)'; ?>
+                    </span>
+                </div>
+            </div>
+
+            <div class="tatc-table-wrap">
+                <table class="tatc-table">
+                    <thead>
+                        <tr>
+                            <th>Pertemuan / Bab Silabus</th>
+                            <th>Tanggal Sesi Kelas</th>
+                            <th>Dicatat Oleh Pengajar</th>
+                            <th>Status Kehadiran Saya</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($bab_list_for_att as $b_no => $b_label): ?>
+                            <?php
+                            $b_ck = strtolower(trim($b_no));
+                            $my_row = $att_by_chapter_user[$b_ck][$my_uk] ?? null;
+                            ?>
+                            <tr>
+                                <td><strong><?php echo s($b_label); ?></strong></td>
+                                <td><?php echo $my_row ? s($my_row->session_date) : s($selected_class->start_date); ?></td>
+                                <td><?php echo $my_row ? s($my_row->recorded_by) : s($selected_class->instructor_name); ?></td>
+                                <td>
+                                    <?php if (!$my_row): ?>
+                                        <span class="tatc-doc-pill">Belum Diabsen Pengajar</span>
+                                    <?php elseif ($my_row->status === 'Hadir'): ?>
+                                        <span class="tatc-badge tatc-badge-approved">Hadir</span>
+                                    <?php elseif ($my_row->status === 'Sakit'): ?>
+                                        <span class="tatc-badge tatc-badge-pending">Sakit</span>
+                                    <?php else: ?>
+                                        <span class="tatc-badge tatc-badge-rejected">Alpa</span>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php else: ?>
+            <!-- TAMPILAN PENGAJAR / ADMIN (DENGAN DROPDOWN: HADIR / SAKIT / ALPA) & READ-ONLY AUDITOR -->
+            <form method="post" action="/amto/repository.php?class_id=<?php echo (int)$selected_class->id; ?>&amp;att_bab=<?php echo urlencode($sel_att_bab); ?>#jadwalPresensiSection">
+                <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
+                <input type="hidden" name="action" value="save_attendance">
+                <input type="hidden" name="target_class_id" value="<?php echo (int)$selected_class->id; ?>">
+                <input type="hidden" name="batch_code" value="<?php echo s($selected_class->batch_code); ?>">
+                <input type="hidden" name="chapter_no" value="<?php echo s($sel_att_bab); ?>">
+
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3" style="padding:12px 16px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px;">
+                    <div>
+                        <strong style="color:#14532d; font-size:14px;">
+                            Sesi Pertemuan Aktif: <?php echo s($bab_list_for_att[$sel_att_bab]); ?>
+                        </strong>
+                        <div style="font-size:12px; color:#166534;">
+                            Instruktur Kelas: <strong><?php echo s($selected_class->instructor_name); ?></strong> &bull;
+                            Ruangan: <strong><?php echo s($selected_class->room_location); ?></strong>
+                        </div>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <label style="font-size:12.5px; font-weight:700; color:#14532d; margin:0;">Tanggal Pertemuan:</label>
+                        <input type="date" name="session_date" class="tatc-input" style="padding:5px 10px; font-size:12.5px; width:155px; background:#ffffff;" value="<?php echo date('Y-m-d'); ?>" <?php echo !$can_take_attendance ? 'disabled' : ''; ?>>
+                    </div>
+                </div>
+
+                <div class="tatc-table-wrap">
+                    <table class="tatc-table">
+                        <thead>
+                            <tr>
+                                <th>No. Reg &amp; Nama Peserta</th>
+                                <th>Instansi Peserta</th>
+                                <th>Riwayat Presensi per Bab</th>
+                                <th>Total Kehadiran (%)</th>
+                                <th>Status Presensi (<?php echo s($sel_att_bab); ?>)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (empty($class_participants)): ?>
+                                <tr>
+                                    <td colspan="5" style="text-align:center; padding:24px; color:#64748b;">
+                                        Belum ada peserta berstatus Approved di kelas ini.
+                                    </td>
+                                </tr>
+                            <?php else: ?>
+                                <?php foreach ($class_participants as $cp): ?>
+                                    <?php
+                                    $p_uk = strtolower(trim($cp->username));
+                                    $cur_att = $att_by_chapter_user[$sel_ck][$p_uk] ?? null;
+                                    $cur_st = $cur_att ? $cur_att->status : 'Hadir';
+                                    $p_stats = $att_stats_by_user[$p_uk] ?? ['Hadir' => 0, 'Sakit' => 0, 'Alpa' => 0, 'Total' => 0];
+                                    $p_pct = ($p_stats['Total'] > 0) ? (int)round(($p_stats['Hadir'] / $p_stats['Total']) * 100) : 100;
+                                    ?>
+                                    <tr>
+                                        <td>
+                                            <strong style="color:#0f172a; font-size:14px;"><?php echo s($cp->fullname); ?></strong>
+                                            <div style="font-size:11.5px; color:#64748b;">
+                                                <code><?php echo s($cp->username); ?></code> &bull; <strong style="color:#b91c1c;"><?php echo s($cp->registration_no); ?></strong>
+                                            </div>
+                                            <input type="hidden" name="att_username[<?php echo (int)$cp->userid; ?>]" value="<?php echo s($cp->username); ?>">
+                                            <input type="hidden" name="att_fullname[<?php echo (int)$cp->userid; ?>]" value="<?php echo s($cp->fullname); ?>">
+                                        </td>
+                                        <td style="font-size:12.5px; font-weight:600;"><?php echo s($cp->organization); ?></td>
+                                        <td>
+                                            <div class="d-flex flex-wrap gap-1">
+                                                <?php foreach ($bab_list_for_att as $b_no => $b_lbl): ?>
+                                                    <?php
+                                                    $b_ck = strtolower(trim($b_no));
+                                                    $b_rec = $att_by_chapter_user[$b_ck][$p_uk] ?? null;
+                                                    if (!$b_rec) {
+                                                        echo '<span class="tatc-doc-pill" style="margin:0; font-size:11px;">' . s($b_no) . ': -</span>';
+                                                    } else if ($b_rec->status === 'Hadir') {
+                                                        echo '<span class="tatc-doc-pill" style="margin:0; font-size:11px; background:#dcfce7; color:#15803d; font-weight:700;">' . s($b_no) . ': Hadir</span>';
+                                                    } else if ($b_rec->status === 'Sakit') {
+                                                        echo '<span class="tatc-doc-pill" style="margin:0; font-size:11px; background:#fef3c7; color:#b45309; font-weight:700;">' . s($b_no) . ': Sakit</span>';
+                                                    } else {
+                                                        echo '<span class="tatc-doc-pill" style="margin:0; font-size:11px; background:#fee2e2; color:#b91c1c; font-weight:700;">' . s($b_no) . ': Alpa</span>';
+                                                    }
+                                                    ?>
+                                                <?php endforeach; ?>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <span class="tatc-badge <?php echo ($p_pct >= 80) ? 'tatc-badge-approved' : 'tatc-badge-rejected'; ?>">
+                                                <?php echo $p_pct; ?>% (<?php echo $p_stats['Hadir']; ?>/<?php echo $p_stats['Total']; ?> Hadir)
+                                            </span>
+                                        </td>
+                                        <td style="min-width:170px;">
+                                            <?php if ($can_take_attendance): ?>
+                                                <select name="att_status[<?php echo (int)$cp->userid; ?>]" class="tatc-select" style="padding:7px 12px; font-weight:700; font-size:13px;">
+                                                    <option value="Hadir" <?php echo ($cur_st === 'Hadir') ? 'selected' : ''; ?>>Hadir</option>
+                                                    <option value="Sakit" <?php echo ($cur_st === 'Sakit') ? 'selected' : ''; ?>>Sakit</option>
+                                                    <option value="Alpa" <?php echo ($cur_st === 'Alpa') ? 'selected' : ''; ?>>Alpa</option>
+                                                </select>
+                                            <?php else: ?>
+                                                <span class="tatc-badge <?php echo ($cur_st === 'Hadir') ? 'tatc-badge-approved' : (($cur_st === 'Sakit') ? 'tatc-badge-pending' : 'tatc-badge-rejected'); ?>">
+                                                    <?php echo s($cur_st); ?> (Read-Only)
+                                                </span>
+                                            <?php endif; ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+
+                <?php if ($can_take_attendance && !empty($class_participants)): ?>
+                    <div class="d-flex justify-content-end mt-3">
+                        <button type="submit" class="tatc-btn-red" style="background:#15803d;">
+                            Simpan Presensi <?php echo s($sel_att_bab); ?>
+                        </button>
+                    </div>
+                <?php endif; ?>
+            </form>
         <?php endif; ?>
     </div>
 
