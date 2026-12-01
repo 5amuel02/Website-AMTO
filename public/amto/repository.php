@@ -6,6 +6,12 @@ amto_auto_sync_from_tatc_cookie();
 require_login();
 amto_ensure_tables();
 
+// [SEC-Hardening] APP-05 / DP-04: HTTP Security Headers
+header('X-Frame-Options: SAMEORIGIN');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: strict-origin-when-cross-origin');
+header('Cache-Control: private, no-store, no-cache, must-revalidate');
+
 $context = context_system::instance();
 $PAGE->set_context($context);
 $PAGE->set_url(new moodle_url('/amto/repository.php'));
@@ -82,6 +88,22 @@ function amto_save_repo_file(string $modcode): array {
     return ['path' => '', 'size' => '', 'hash' => ''];
 }
 
+// [SEC-Hardening] SCP-06/SCP-07 & LOG-03: Tolak & catat upaya POST dari role Read-Only Audit / non-pengelola
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$can_manage) {
+    if (function_exists('amto_log_audit_event')) {
+        amto_log_audit_event(
+            'UNAUTHORIZED_REPO_POST',
+            'amto_repository',
+            $class_id,
+            "action={$action}, role={$rbac_role}",
+            "Blocked unauthorized POST action ({$action}) on repository.php by " . fullname($USER) . " ({$rbac_role})"
+        );
+    }
+    http_response_code(403);
+    $notice_msg = 'Akses ditolak (403): Role Anda tidak memiliki izin untuk mengubah silabus atau presensi.';
+    $notice_type = 'error';
+}
+
 // Handle POST Actions (Teacher / Admin)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
     require_sesskey();
@@ -136,7 +158,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         }
     }
 
-    // 3. Hapus Wadah Bab
+    // 3. Hapus Wadah Bab (SEC-05 Soft-Delete / Void)
     if ($action === 'delete_chapter') {
         $chapter_id = required_param('chapter_id', PARAM_INT);
         $target_class_id = required_param('target_class_id', PARAM_INT);
@@ -146,7 +168,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
             $DB->update_record('amto_chapters', $ch);
             $DB->execute("UPDATE {amto_repository} SET status = 'Voided' WHERE chapter_id = ?", [$chapter_id]);
             $DB->execute("UPDATE {amto_exams} SET status = 'Voided' WHERE chapter_id = ?", [$chapter_id]);
-            $m = "{$ch->chapter_no} ({$ch->title}) beserta isinya telah dihapus dari silabus kelas.";
+            if (function_exists('amto_log_audit_event')) {
+                amto_log_audit_event('CHAPTER_VOID', 'amto_chapters', (int)$chapter_id, "chapter={$ch->chapter_no}, status=Voided", "Voided syllabus chapter {$ch->chapter_no} ({$ch->title}) by " . fullname($USER) . " (SEC-05 Soft-Delete)");
+            }
+            $m = "{$ch->chapter_no} ({$ch->title}) beserta isinya telah dinonaktifkan (Voided - SEC-05) dari silabus kelas.";
             header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
             exit;
         }
@@ -222,7 +247,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         }
     }
 
-    // 6. Hapus Materi dari Bab
+    // 6. Hapus Materi dari Bab (SEC-05 Soft-Delete / Void)
     if ($action === 'delete_module') {
         $mod_id = required_param('mod_id', PARAM_INT);
         $target_class_id = optional_param('target_class_id', 0, PARAM_INT);
@@ -230,7 +255,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         if ($mod) {
             $mod->status = 'Voided';
             $DB->update_record('amto_repository', $mod);
-            $m = "Materi \"{$mod->title}\" telah dihapus dari {$mod->chapter_no}.";
+            if (function_exists('amto_log_audit_event')) {
+                amto_log_audit_event('REPO_MODULE_VOID', 'amto_repository', (int)$mod_id, "module_code={$mod->module_code}, status=Voided", "Voided repository material [{$mod->module_code}] {$mod->title} by " . fullname($USER) . " (SEC-05 Soft-Delete)");
+            }
+            $m = "Materi \"{$mod->title}\" telah dinonaktifkan (Voided - SEC-05) dari {$mod->chapter_no}.";
             header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
             exit;
         }
@@ -336,7 +364,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         }
     }
 
-    // 7d. Hapus Assignment dari Bab
+    // 7d. Nonaktifkan Assignment dari Bab (SEC-05 Soft-Delete / Void — dilarang hard-delete histori pengumpulan peserta)
     if ($action === 'delete_assignment') {
         $assign_id = required_param('assign_id', PARAM_INT);
         $target_class_id = optional_param('target_class_id', 0, PARAM_INT);
@@ -344,14 +372,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         if ($a) {
             $a->status = 'Voided';
             $DB->update_record('amto_assignments', $a);
-            $DB->delete_records('amto_assignment_submissions', ['assignment_id' => $assign_id]);
-            $m = "Assignment \"{$a->title}\" telah dihapus dari silabus.";
+            if (function_exists('amto_log_audit_event')) {
+                amto_log_audit_event('ASSIGNMENT_VOID', 'amto_assignments', (int)$assign_id, 'status=Voided', "Assignment [{$a->title}] voided by " . fullname($USER) . " (SEC-05 Soft-Delete)");
+            }
+            $m = "Assignment \"{$a->title}\" telah dinonaktifkan (Voided - SEC-05) tanpa menghapus histori pengumpulan peserta.";
             header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
             exit;
         }
     }
 
-    // 8. Hapus Ujian dari Bab
+    // 8. Nonaktifkan Ujian dari Bab (SEC-05 Soft-Delete / Void — dilarang hard-delete nilai ujian & record ujian lintas DB)
     if ($action === 'delete_exam') {
         $exam_id = required_param('exam_id', PARAM_INT);
         $target_class_id = optional_param('target_class_id', 0, PARAM_INT);
@@ -359,70 +389,110 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         if ($ex) {
             $ex->status = 'Voided';
             $DB->update_record('amto_exams', $ex);
-            $DB->delete_records('amto_exam_results', ['exam_id' => $exam_id]);
-            try {
-                $DB->execute("DELETE FROM tatc_web.exams WHERE code = ?", [$ex->exam_code]);
-            } catch (Throwable $e) {
+            if (function_exists('amto_log_audit_event')) {
+                amto_log_audit_event('EXAM_VOID', 'amto_exams', (int)$exam_id, "exam_code={$ex->exam_code}, status=Voided", "Exam [{$ex->exam_code}] {$ex->title} voided by " . fullname($USER) . " (SEC-05 Soft-Delete)");
             }
-            $m = "Ujian [{$ex->exam_code}] {$ex->title} beserta nilai terkait telah dihapus dari silabus.";
+            $m = "Ujian [{$ex->exam_code}] {$ex->title} telah dinonaktifkan (Voided - SEC-05) dengan tetap menyimpan jejak audit nilai peserta.";
             header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
             exit;
         }
     }
 
     // 9. Simpan Presensi Kehadiran Kelas per Bab/Pertemuan (Khusus Pengajar / Training Manager / Admin: Hadir, Sakit, Alpa)
-    if ($action === 'save_attendance' && $can_take_attendance) {
+    if ($action === 'save_attendance') {
         $target_class_id = required_param('target_class_id', PARAM_INT);
-        $batch_code = trim(optional_param('batch_code', '', PARAM_TEXT));
-        $chapter_no = trim(optional_param('chapter_no', 'Bab 1', PARAM_TEXT));
-        $session_date = trim(optional_param('session_date', date('Y-m-d'), PARAM_TEXT));
-        $statuses = isset($_POST['att_status']) && is_array($_POST['att_status']) ? $_POST['att_status'] : [];
-        $usernames = isset($_POST['att_username']) && is_array($_POST['att_username']) ? $_POST['att_username'] : [];
-        $fullnames = isset($_POST['att_fullname']) && is_array($_POST['att_fullname']) ? $_POST['att_fullname'] : [];
-
-        $allowed_att = ['Hadir', 'Sakit', 'Alpa'];
-        $saved_cnt = 0;
-        foreach ($statuses as $uid_key => $raw_st) {
-            $uid = (int)$uid_key;
-            $st_clean = in_array($raw_st, $allowed_att, true) ? $raw_st : 'Hadir';
-            $uname_val = isset($usernames[$uid_key]) ? clean_param($usernames[$uid_key], PARAM_TEXT) : 'peserta';
-            $fname_val = isset($fullnames[$uid_key]) ? clean_param($fullnames[$uid_key], PARAM_TEXT) : 'Peserta';
-
-            $existing_att = $DB->get_record_select(
-                'amto_attendance',
-                'schedule_id = :sid AND LOWER(chapter_no) = LOWER(:cno) AND (userid = :uid OR LOWER(username) = LOWER(:un))',
-                ['sid' => $target_class_id, 'cno' => $chapter_no, 'uid' => $uid, 'un' => $uname_val],
-                '*',
-                IGNORE_MULTIPLE
-            );
-            if ($existing_att) {
-                $existing_att->status       = $st_clean;
-                $existing_att->session_date = $session_date;
-                $existing_att->recorded_by  = fullname($USER);
-                $existing_att->timemodified = time();
-                $DB->update_record('amto_attendance', $existing_att);
-            } else {
-                $na = new stdClass();
-                $na->schedule_id  = $target_class_id;
-                $na->batch_code   = $batch_code;
-                $na->chapter_no   = $chapter_no;
-                $na->session_date = $session_date;
-                $na->userid       = $uid;
-                $na->username     = $uname_val;
-                $na->fullname     = $fname_val;
-                $na->status       = $st_clean;
-                $na->recorded_by  = fullname($USER);
-                $na->timemodified = time();
-                $DB->insert_record('amto_attendance', $na);
+        if (!$can_take_attendance) {
+            if (function_exists('amto_log_audit_event')) {
+                amto_log_audit_event(
+                    'UNAUTHORIZED_ATTENDANCE_ATTEMPT',
+                    'amto_attendance',
+                    $target_class_id,
+                    "role={$rbac_role}",
+                    "Blocked unauthorized attendance submission by " . fullname($USER) . " ({$rbac_role})"
+                );
             }
-            $saved_cnt++;
+            http_response_code(403);
+            $notice_msg = 'Akses ditolak (403): Hanya Instruktur, Training Manager, atau Admin yang diizinkan mencatat presensi.';
+            $notice_type = 'error';
+        } else {
+            // Validasi jadwal aktif di database agar batch_code bersifat otoritatif (APP-03 / SCP-02)
+            $sched_row = $DB->get_record('amto_schedules', ['id' => $target_class_id]);
+            if (!$sched_row || in_array(strtolower((string)$sched_row->status), ['void', 'voided'], true)) {
+                http_response_code(404);
+                $notice_msg = 'Jadwal kelas tidak ditemukan atau sudah berstatus Void.';
+                $notice_type = 'error';
+            } else {
+                $batch_code = (string)$sched_row->batch_code;
+                $chapter_no = trim(optional_param('chapter_no', 'Bab 1', PARAM_TEXT)) ?: 'Bab 1';
+                $raw_date = trim(optional_param('session_date', date('Y-m-d'), PARAM_TEXT));
+                $session_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw_date) ? $raw_date : date('Y-m-d');
+                $statuses = isset($_POST['att_status']) && is_array($_POST['att_status']) ? $_POST['att_status'] : [];
+                $usernames = isset($_POST['att_username']) && is_array($_POST['att_username']) ? $_POST['att_username'] : [];
+                $fullnames = isset($_POST['att_fullname']) && is_array($_POST['att_fullname']) ? $_POST['att_fullname'] : [];
+
+                $allowed_att = ['Hadir', 'Sakit', 'Alpa'];
+                $saved_cnt = 0;
+                $att_summary = ['Hadir' => 0, 'Sakit' => 0, 'Alpa' => 0];
+                foreach ($statuses as $uid_key => $raw_st) {
+                    $uid = (int)$uid_key;
+                    $st_clean = in_array($raw_st, $allowed_att, true) ? $raw_st : 'Hadir';
+                    $uname_val = isset($usernames[$uid_key]) ? clean_param($usernames[$uid_key], PARAM_TEXT) : 'peserta';
+                    $fname_val = isset($fullnames[$uid_key]) ? clean_param($fullnames[$uid_key], PARAM_TEXT) : 'Peserta';
+
+                    // Verifikasi identitas peserta dari DB (mencegah spoofing att_username/att_fullname dari client)
+                    if ($uid > 0) {
+                        $u_rec = $DB->get_record('user', ['id' => $uid, 'deleted' => 0], 'id, username, firstname, lastname');
+                        if ($u_rec) {
+                            $uname_val = (string)$u_rec->username;
+                            $fname_val = trim(fullname($u_rec)) ?: $uname_val;
+                        }
+                    }
+
+                    $existing_att = $DB->get_record_select(
+                        'amto_attendance',
+                        'schedule_id = :sid AND LOWER(chapter_no) = LOWER(:cno) AND (userid = :uid OR LOWER(username) = LOWER(:un))',
+                        ['sid' => $target_class_id, 'cno' => $chapter_no, 'uid' => $uid, 'un' => $uname_val],
+                        '*',
+                        IGNORE_MULTIPLE
+                    );
+                    if ($existing_att) {
+                        $existing_att->batch_code   = $batch_code;
+                        $existing_att->status       = $st_clean;
+                        $existing_att->session_date = $session_date;
+                        $existing_att->recorded_by  = fullname($USER);
+                        $existing_att->timemodified = time();
+                        $DB->update_record('amto_attendance', $existing_att);
+                    } else {
+                        $na = new stdClass();
+                        $na->schedule_id  = $target_class_id;
+                        $na->batch_code   = $batch_code;
+                        $na->chapter_no   = $chapter_no;
+                        $na->session_date = $session_date;
+                        $na->userid       = $uid;
+                        $na->username     = $uname_val;
+                        $na->fullname     = $fname_val;
+                        $na->status       = $st_clean;
+                        $na->recorded_by  = fullname($USER);
+                        $na->timemodified = time();
+                        $DB->insert_record('amto_attendance', $na);
+                    }
+                    $att_summary[$st_clean]++;
+                    $saved_cnt++;
+                }
+                if (function_exists('amto_log_audit_event')) {
+                    amto_log_audit_event(
+                        'ATTENDANCE_RECORDED',
+                        'amto_attendance',
+                        $target_class_id,
+                        "batch={$batch_code}, chapter={$chapter_no}, date={$session_date}, total={$saved_cnt} (Hadir={$att_summary['Hadir']}, Sakit={$att_summary['Sakit']}, Alpa={$att_summary['Alpa']})",
+                        "Recorded class attendance for {$batch_code} {$chapter_no} on {$session_date} by " . fullname($USER) . " ({$rbac_role})"
+                    );
+                }
+                $m = "Presensi kehadiran peserta untuk pertemuan {$chapter_no} (Tanggal: {$session_date}) berhasil disimpan.";
+                header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m) . '#jadwalPresensiSection');
+                exit;
+            }
         }
-        if (function_exists('amto_log_audit_event')) {
-            amto_log_audit_event('ATTENDANCE_RECORDED', 'amto_attendance', $target_class_id, "chapter={$chapter_no}, count={$saved_cnt}", "Recorded class attendance (Hadir/Sakit/Alpa) for {$chapter_no} by " . fullname($USER));
-        }
-        $m = "Presensi kehadiran peserta untuk pertemuan {$chapter_no} (Tanggal: {$session_date}) berhasil disimpan.";
-        header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m) . '#jadwalPresensiSection');
-        exit;
     }
 }
 
