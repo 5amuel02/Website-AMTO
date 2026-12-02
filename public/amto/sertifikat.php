@@ -174,16 +174,23 @@ echo amto_render_shared_styles();
                 $my_atts = $DB->get_records_select(
                     'amto_attendance',
                     'userid = :uid OR LOWER(username) = LOWER(:un)',
-                    ['uid' => $USER->id, 'un' => $USER->username]
+                    ['uid' => $USER->id, 'un' => $USER->username],
+                    'meeting_no ASC, session_date ASC, timemodified ASC, id ASC'
                 );
                 if (!empty($my_atts)) {
-                    $hadir_c = 0;
+                    $by_session_key = [];
                     foreach ($my_atts as $ma) {
-                        if ($ma->status === 'Hadir') {
+                        $mno = isset($ma->meeting_no) && (int)$ma->meeting_no >= 1 ? (int)$ma->meeting_no : 0;
+                        $skey = (int)$ma->schedule_id . '|' . ($mno > 0 ? ('M' . $mno) : trim((string)$ma->session_date));
+                        $by_session_key[$skey] = $ma;
+                    }
+                    $hadir_c = 0;
+                    foreach ($by_session_key as $ma_row) {
+                        if ($ma_row->status === 'Hadir') {
                             $hadir_c++;
                         }
                     }
-                    $att_pct_display = (int)round(($hadir_c / count($my_atts)) * 100);
+                    $att_pct_display = (int)round(($hadir_c / count($by_session_key)) * 100);
                 }
             }
             $att_ok = ($att_pct_display >= 80);

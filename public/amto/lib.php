@@ -329,14 +329,18 @@ function amto_ensure_tables(): void {
         $DB->execute($sql);
     }
 
-    // 7e. Table: amto_attendance (Jadwal & Rekaman Presensi Kehadiran Kelas CeLOE: Hadir / Sakit / Alpa)
+    // 7e. Table: amto_attendance (Jadwal & Rekaman Presensi Kehadiran Kelas Pertemuan 1-100 CeLOE: Hadir / Sakit / Alpa)
     if (!$dbman->table_exists('amto_attendance')) {
         $sql = "CREATE TABLE {amto_attendance} (
             id BIGINT(10) NOT NULL AUTO_INCREMENT,
             schedule_id BIGINT(10) NOT NULL DEFAULT 0,
             batch_code VARCHAR(80) NOT NULL,
-            chapter_no VARCHAR(50) NOT NULL DEFAULT 'Bab 1',
+            meeting_no INT(10) NOT NULL DEFAULT 1,
+            chapter_no VARCHAR(50) NOT NULL DEFAULT 'Pertemuan 1',
             session_date VARCHAR(30) NOT NULL,
+            session_mode VARCHAR(80) NOT NULL DEFAULT 'Tatap Muka (Teori)',
+            session_notes TEXT DEFAULT NULL,
+            session_topic VARCHAR(255) NOT NULL DEFAULT '',
             userid BIGINT(10) NOT NULL DEFAULT 0,
             username VARCHAR(100) NOT NULL,
             fullname VARCHAR(200) NOT NULL,
@@ -346,6 +350,32 @@ function amto_ensure_tables(): void {
             PRIMARY KEY (id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
         $DB->execute($sql);
+    } else {
+        $att_cols = $DB->get_columns('amto_attendance', false);
+        if (!isset($att_cols['meeting_no'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_attendance} ADD COLUMN IF NOT EXISTS meeting_no INT(10) NOT NULL DEFAULT 1 AFTER batch_code");
+            } catch (Throwable $e) {
+            }
+        }
+        if (!isset($att_cols['session_mode'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_attendance} ADD COLUMN IF NOT EXISTS session_mode VARCHAR(80) NOT NULL DEFAULT 'Tatap Muka (Teori)' AFTER session_date");
+            } catch (Throwable $e) {
+            }
+        }
+        if (!isset($att_cols['session_notes'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_attendance} ADD COLUMN IF NOT EXISTS session_notes TEXT DEFAULT NULL AFTER session_mode");
+            } catch (Throwable $e) {
+            }
+        }
+        if (!isset($att_cols['session_topic'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_attendance} ADD COLUMN IF NOT EXISTS session_topic VARCHAR(255) NOT NULL DEFAULT '' AFTER session_notes");
+            } catch (Throwable $e) {
+            }
+        }
     }
 
     // 8. Table: amto_certificates (E-Sertifikat & Certificate of Recognition CASR Part 147 No. 147D-19)
