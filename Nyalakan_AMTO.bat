@@ -68,7 +68,6 @@ echo.
 echo Menunggu server siap (4 detik)...
 timeout /t 4 /nobreak >nul
 
-start http://localhost:8081
 start http://localhost:5173
 
 echo.
