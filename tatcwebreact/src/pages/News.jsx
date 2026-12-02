@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+
+const LMS_URL = import.meta.env.VITE_LMS_URL || 'http://localhost:8081';
 import { apiFetch } from '../lib/api';
 
 function News() {
@@ -69,7 +71,7 @@ function News() {
             {user && (
               <Link to="/portal/participant/registration" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--navbar-text)', opacity: 0.88, padding: '6px 12px', borderRadius: '999px', textDecoration: 'none', fontSize: '0.9rem', fontWeight: '500', whiteSpace: 'nowrap', transition: 'all 0.2s' }}>Registrasi &amp; Status</Link>
             )}
-            <a href={user ? `http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/` : "http://localhost:8080/amto/sso.php?target=/my/"} style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--navbar-text)', opacity: 0.88, padding: '6px 12px', borderRadius: '999px', textDecoration: 'none', fontSize: '0.9rem', fontWeight: '500', whiteSpace: 'nowrap', transition: 'all 0.2s' }}>LMS E-Learning</a>
+            <a href={user ? `${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/` : `${LMS_URL}/amto/sso.php?target=/my/`} style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--navbar-text)', opacity: 0.88, padding: '6px 12px', borderRadius: '999px', textDecoration: 'none', fontSize: '0.9rem', fontWeight: '500', whiteSpace: 'nowrap', transition: 'all 0.2s' }}>LMS E-Learning</a>
           </div>
 
           <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}>

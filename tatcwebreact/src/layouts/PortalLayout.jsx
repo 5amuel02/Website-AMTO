@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Outlet, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
+const LMS_URL = import.meta.env.VITE_LMS_URL || 'http://localhost:8081';
+
 
 const PortalLayout = () => {
   const { user, logout, loading } = useAuth();
@@ -66,7 +68,7 @@ const PortalLayout = () => {
             E-Learning &amp; LMS AMTO
           </div>
           <a
-            href={`http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/my/`}
+            href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/my/`}
             style={{
               display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1.5rem',
               color: 'var(--primary-color)', background: 'rgba(220, 38, 38, 0.06)',
@@ -79,7 +81,7 @@ const PortalLayout = () => {
             Buka Dashboard LMS
           </a>
           <a
-            href={`http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/amto/repository.php`}
+            href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/amto/repository.php`}
             style={{
               display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1.5rem',
               color: 'var(--text-main)', textDecoration: 'none', fontWeight: '500'
@@ -91,7 +93,7 @@ const PortalLayout = () => {
             Kelas &amp; Repository Modul
           </a>
           <a
-            href={`http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/amto/ujian_logbook.php`}
+            href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/amto/ujian_logbook.php`}
             style={{
               display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1.5rem',
               color: 'var(--text-main)', textDecoration: 'none', fontWeight: '500'
@@ -103,7 +105,7 @@ const PortalLayout = () => {
             Ujian CBT &amp; Logbook
           </a>
           <a
-            href={`http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/amto/sertifikat.php`}
+            href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&name=${encodeURIComponent(displayName)}&target=/amto/sertifikat.php`}
             style={{
               display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1.5rem',
               color: 'var(--text-main)', textDecoration: 'none', fontWeight: '500'

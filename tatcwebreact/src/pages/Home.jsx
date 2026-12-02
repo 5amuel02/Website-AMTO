@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+
+const LMS_URL = import.meta.env.VITE_LMS_URL || 'http://localhost:8081';
 import { apiFetch } from '../lib/api';
 
 function Home() {
@@ -162,7 +164,7 @@ function Home() {
               </Link>
             )}
             <a
-              href={user ? `http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/` : "http://localhost:8080/amto/sso.php?target=/my/"}
+              href={user ? `${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/` : `${LMS_URL}/amto/sso.php?target=/my/`}
               style={getNavItemStyle('lms')}
             >
               <span>LMS E-Learning</span>

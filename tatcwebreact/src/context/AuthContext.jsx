@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import { apiFetch, setUnauthorizedHandler } from '../lib/api';
 
+const LMS_URL = import.meta.env.VITE_LMS_URL || 'http://localhost:8081';
+
 const AuthContext = createContext(null);
 const PARTICIPANT_IDLE_TIMEOUT = 30 * 60 * 1000;
 const PARTICIPANT_LAST_ACTIVITY_KEY = 'tatc_participant_last_activity';
@@ -25,7 +27,7 @@ export const AuthProvider = ({ children }) => {
   const logout = useCallback(async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
-      fetch('http://localhost:8080/amto/sso.php?action=logout', {
+      fetch(`${LMS_URL}/amto/sso.php?action=logout`, {
         method: 'GET',
         mode: 'no-cors',
         credentials: 'include'

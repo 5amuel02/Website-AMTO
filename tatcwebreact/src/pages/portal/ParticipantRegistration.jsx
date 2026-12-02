@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 
+const LMS_URL = import.meta.env.VITE_LMS_URL || 'http://localhost:8081';
+
 const ParticipantRegistration = () => {
   const { user } = useAuth();
   const [schedules, setSchedules] = useState([]);
@@ -285,7 +287,7 @@ const ParticipantRegistration = () => {
         </div>
         {lmsAccount && (
           <a
-            href={`http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user?.email || lmsAccount.email)}&role=PESERTA&target=/my/`}
+            href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user?.email || lmsAccount.email)}&role=PESERTA&target=/my/`}
             className="btn btn-primary"
             style={{ padding: '8px 16px', borderRadius: '10px', fontSize: '0.85rem', textDecoration: 'none', whiteSpace: 'nowrap' }}
           >
@@ -422,7 +424,7 @@ const ParticipantRegistration = () => {
                     <td style={{ padding: '14px' }}>
                       {String(r.status).toLowerCase() === 'approved' ? (
                         <a
-                          href={`http://localhost:8080/amto/sso.php?email=${encodeURIComponent(user?.email || r.email)}&role=PESERTA&target=/my/`}
+                          href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user?.email || r.email)}&role=PESERTA&target=/my/`}
                           className="btn btn-primary"
                           style={{ padding: '7px 14px', borderRadius: '8px', fontSize: '0.8rem', textDecoration: 'none', whiteSpace: 'nowrap' }}
                         >
