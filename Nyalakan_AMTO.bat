@@ -28,8 +28,7 @@ echo.
 :: ================================================================
 echo [0/4] Menyinkronkan file terbaru ke server...
 if /I NOT "%PROJ_DIR%"=="C:\moodle\server\moodle" (
-    robocopy "%PROJ_DIR%\public\amto" "C:\moodle\server\moodle\public\amto" /MIR /NFL /NDL /NJH /NJS /nc /ns /np >nul 2>&1
-    robocopy "%PROJ_DIR%\public\login" "C:\moodle\server\moodle\public\login" /MIR /NFL /NDL /NJH /NJS /nc /ns /np >nul 2>&1
+    robocopy "%PROJ_DIR%\public\amto" "C:\moodle\server\moodle\public\amto" /MIR /NFL /NDL /NJH /NJS /nc /ns /np >nul 2>&1    robocopy "%PROJ_DIR%\public\login" "C:\moodle\server\moodle\public\login" /MIR /NFL /NDL /NJH /NJS /nc /ns /np >nul 2>&1
     robocopy "%PROJ_DIR%\public\theme" "C:\moodle\server\moodle\public\theme" /MIR /NFL /NDL /NJH /NJS /nc /ns /np >nul 2>&1
     robocopy "%PROJ_DIR%\public\lib\classes" "C:\moodle\server\moodle\public\lib\classes" /MIR /NFL /NDL /NJH /NJS /nc /ns /np >nul 2>&1
     copy /Y "%PROJ_DIR%\config.php" "C:\moodle\server\moodle\config.php" >nul 2>&1

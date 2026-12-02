@@ -26,7 +26,7 @@ function amto_sanitize_sso_redirect_target(string $raw_target, string $fallback 
 
         $current_host = !empty($_SERVER['HTTP_HOST']) ? strtolower(explode(':', $_SERVER['HTTP_HOST'])[0]) : 'localhost';
         $allowed_hosts = array_unique(['localhost', '127.0.0.1', $current_host]);
-        $allowed_ports = [80, 443, 5173, 8080];
+        $allowed_ports = [80, 443, 5173, 8080, 8081];
 
         if (in_array($scheme, ['http', 'https'], true) &&
             in_array($host, $allowed_hosts, true) &&
