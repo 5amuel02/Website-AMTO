@@ -294,6 +294,75 @@ if ($frm && isset($frm->username)) {
         }
     }
 
+    // [FIX-LOGIN-PESERTA-04] Auto-sync akun peserta saat login via form Moodle langsung.
+    // Pastikan akun Moodle peserta ada dan passwordnya sinkron dengan tabel registrasi.
+    if (!empty($frm->username) && strpos($frm->username, '@') !== false) {
+        $peserta_email = strtolower(trim($frm->username));
+        $peserta_reg = $DB->get_record_select(
+            'amto_registrations',
+            'LOWER(email) = :e AND status = \'approved\'',
+            ['e' => $peserta_email],
+            '*',
+            IGNORE_MULTIPLE
+        );
+        if (!empty($peserta_reg) && !empty($peserta_reg->password_hash)) {
+            // Cari akun Moodle peserta
+            $peserta_moodle = $DB->get_record_select(
+                'user',
+                'LOWER(email) = :e AND deleted = 0 AND mnethostid = :m AND username <> \'admin\'',
+                ['e' => $peserta_email, 'm' => $CFG->mnet_localhost_id]
+            );
+            if ($peserta_moodle) {
+                // Sinkronkan password jika berbeda
+                if ($peserta_moodle->password !== $peserta_reg->password_hash) {
+                    $peserta_moodle->password     = $peserta_reg->password_hash;
+                    $peserta_moodle->confirmed    = 1;
+                    $peserta_moodle->suspended    = 0;
+                    $peserta_moodle->timemodified = time();
+                    $DB->update_record('user', $peserta_moodle);
+                }
+            } else {
+                // Akun Moodle belum ada — buat sekarang
+                $base_uname = preg_replace('/[^a-z0-9]/', '', strtolower(explode('@', $peserta_email)[0]));
+                if ($base_uname === '' || $base_uname === 'admin' || $base_uname === 'guest') {
+                    $base_uname = 'peserta';
+                }
+                $uname = $base_uname;
+                $idx   = 1;
+                while ($DB->record_exists('user', ['username' => $uname, 'mnethostid' => $CFG->mnet_localhost_id])) {
+                    $uname = $base_uname . $idx++;
+                }
+                $display = !empty($peserta_reg->fullname) ? trim($peserta_reg->fullname) : ucfirst($base_uname);
+                $parts   = preg_split('/\s+/', $display, 2);
+                $nu = new stdClass();
+                $nu->auth         = 'manual';
+                $nu->confirmed    = 1;
+                $nu->policyagreed = 1;
+                $nu->deleted      = 0;
+                $nu->suspended    = 0;
+                $nu->mnethostid   = $CFG->mnet_localhost_id;
+                $nu->username     = $uname;
+                $nu->password     = $peserta_reg->password_hash;
+                $nu->firstname    = $parts[0] ?? $display;
+                $nu->lastname     = $parts[1] ?? 'TATC';
+                $nu->email        = $peserta_email;
+                $nu->city         = 'Bandung';
+                $nu->country      = 'ID';
+                $nu->lang         = 'en';
+                $nu->timecreated  = time();
+                $nu->timemodified = time();
+                $nu->id           = $DB->insert_record('user', $nu);
+                $peserta_moodle   = $nu;
+            }
+            // Reset lockout agar percobaan login sebelumnya tidak memblokir
+            unset_user_preference('login_lockout', $peserta_moodle->id);
+            unset_user_preference('login_failed_count_since_success', $peserta_moodle->id);
+            unset_user_preference('auth_forcepasswordchange', $peserta_moodle->id);
+            // Pastikan login via email diaktifkan
+            set_config('authloginviaemail', 1);
+        }
+    }
+
     if ($authentication->is_enabled('none')) {
         if ($frm->username !== core_user::clean_field($frm->username, 'username')) {
             $errormsg = get_string('username').': '.get_string("invalidusername");

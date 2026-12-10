@@ -107,7 +107,10 @@ if ($cookie_data && !empty($cookie_data['email'])) {
     $_SESSION['amto_last_tatc_token'] = $_COOKIE['tatc_session'];
     $logged_user = amto_login_moodle_user_from_tatc($verified_email, $verified_role, $name);
     if (!$logged_user) {
-        header('Location: http://localhost:5173/portal/participant/registration?lms_status=unregistered');
+        // [FIX-LOGIN-PESERTA-05] Jangan hardcode port portal — baca dari header Host atau fallback
+        $portal_host = (!empty($_SERVER['HTTP_REFERER'])) ? parse_url($_SERVER['HTTP_REFERER'], PHP_URL_HOST) . ':5173' : 'localhost:5173';
+        $portal_scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        header('Location: ' . $portal_scheme . '://' . $portal_host . '/portal/participant/registration?lms_status=unregistered');
         exit;
     }
 } else if (!isloggedin() || isguestuser()) {

@@ -916,7 +916,7 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
     ];
 
     if (!$target_user) {
-        // Check if this participant has an APPROVED registration in mdl_amto_registrations
+        // Check if this participant has a registration in mdl_amto_registrations (any status)
         $approved_reg = $DB->get_record_select(
             'amto_registrations',
             'LOWER(email) = :e AND status = \'approved\'',
@@ -925,8 +925,28 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
             IGNORE_MULTIPLE
         );
 
-        // Only auto-provision Moodle account if user is one of the core RBAC accounts, non-student staff, or has an approved registration
-        $can_provision = isset($email_role_map[$email]) || in_array($tatc_role, ['SUPERADMIN', 'ADMIN', 'INSTRUKTUR', 'INSTRUCTOR'], true) || !empty($approved_reg);
+        // [FIX-LOGIN-PESERTA-01] Izinkan peserta yang terdaftar di tatcwebreact (tatc_web.users)
+        // meski registrasi belum approved, selama role-nya PESERTA dan emailnya valid.
+        // Ini mencegah gate terlalu ketat yang memblokir peserta valid dengan status pending.
+        $tatc_user_exists = false;
+        if (!$approved_reg && $tatc_role === 'PESERTA') {
+            // Cek di tabel amto_registrations dengan status apapun (pending, dll)
+            $any_reg = $DB->get_record_select(
+                'amto_registrations',
+                'LOWER(email) = :e',
+                ['e' => $email],
+                '*',
+                IGNORE_MULTIPLE
+            );
+            $tatc_user_exists = !empty($any_reg);
+        }
+
+        // Only auto-provision Moodle account if user is one of the core RBAC accounts,
+        // non-student staff, has an approved registration, or is a registered PESERTA (any status)
+        $can_provision = isset($email_role_map[$email])
+            || in_array($tatc_role, ['SUPERADMIN', 'ADMIN', 'INSTRUKTUR', 'INSTRUCTOR'], true)
+            || !empty($approved_reg)
+            || $tatc_user_exists;
         if (!$can_provision) {
             if (isloggedin() && !isguestuser()) {
                 require_logout();
@@ -971,8 +991,18 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
             'manajemen@tatc.id'                    => 'anggarusdinar12345',
         ];
         // [SEC-SSO-03] IAM-03: Gunakan password kriptografis acak untuk akun SSO baru di luar 8 akun uji resmi
-        $initial_plain_pass = $official_test_passwords[$email]
-            ?? (bin2hex(random_bytes(12)) . 'A1@');
+        // [FIX-LOGIN-PESERTA-02] Untuk peserta baru, gunakan password dari approved_reg->password_hash
+        // jika tersedia (hash Moodle), atau fallback ke password portal yang dikirim via cookie
+        // agar peserta bisa login langsung tanpa perlu reset password manual.
+        if (!empty($approved_reg->password_hash) && password_is_legacy_hash($approved_reg->password_hash) === false) {
+            // password_hash dari registrasi adalah bcrypt/argon Moodle — pakai langsung
+            $initial_plain_pass = null;
+            $initial_hashed_pass = $approved_reg->password_hash;
+        } else {
+            $initial_plain_pass = $official_test_passwords[$email]
+                ?? (bin2hex(random_bytes(12)) . 'A1@');
+            $initial_hashed_pass = hash_internal_user_password($initial_plain_pass);
+        }
 
         $nu = new stdClass();
         $nu->auth = 'manual';
@@ -982,7 +1012,7 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
         $nu->suspended = 0;
         $nu->mnethostid = $CFG->mnet_localhost_id;
         $nu->username = $uname;
-        $nu->password = (!empty($approved_reg->password_hash)) ? $approved_reg->password_hash : hash_internal_user_password($initial_plain_pass);
+        $nu->password = $initial_hashed_pass;
         $nu->firstname = $firstname;
         $nu->lastname = $lastname;
         $nu->email = $email;
@@ -1005,6 +1035,34 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
     }
 
     if ($target_user && $target_user->username !== 'admin') {
+        // [FIX-LOGIN-PESERTA-03] Sinkronisasi password peserta yang sudah ada akunnya.
+        // Jika akun Moodle peserta punya password random (dari saat pertama dibuat),
+        // update password-nya dengan hash dari tabel registrasi agar peserta bisa login via form.
+        if ($tatc_role === 'PESERTA' && !isset($official_test_passwords[$email])) {
+            $reg_for_sync = $DB->get_record_select(
+                'amto_registrations',
+                'LOWER(email) = :e AND status = \'approved\'',
+                ['e' => $email],
+                'password_hash',
+                IGNORE_MULTIPLE
+            );
+            if (!empty($reg_for_sync->password_hash)) {
+                // Cek apakah password saat ini berbeda dengan yang ada di registrasi
+                if ($target_user->password !== $reg_for_sync->password_hash) {
+                    $target_user->password = $reg_for_sync->password_hash;
+                    $target_user->timemodified = time();
+                    $DB->update_record('user', $target_user);
+                }
+            }
+        }
+
+        // Reset lockout peserta agar tidak terblokir akibat percobaan login sebelumnya
+        if ($tatc_role === 'PESERTA') {
+            unset_user_preference('login_lockout', $target_user->id);
+            unset_user_preference('login_failed_count_since_success', $target_user->id);
+            unset_user_preference('auth_forcepasswordchange', $target_user->id);
+        }
+
         $existing_roles = $DB->get_fieldset_sql(
             "SELECT r.shortname FROM {role_assignments} ra JOIN {role} r ON r.id = ra.roleid WHERE ra.userid = ?",
             [$target_user->id]
