@@ -916,7 +916,7 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
     ];
 
     if (!$target_user) {
-        // Check if this participant has a registration in mdl_amto_registrations (any status)
+        // Check if this participant has an APPROVED registration in mdl_amto_registrations
         $approved_reg = $DB->get_record_select(
             'amto_registrations',
             'LOWER(email) = :e AND status = \'approved\'',
@@ -925,28 +925,11 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
             IGNORE_MULTIPLE
         );
 
-        // [FIX-LOGIN-PESERTA-01] Izinkan peserta yang terdaftar di tatcwebreact (tatc_web.users)
-        // meski registrasi belum approved, selama role-nya PESERTA dan emailnya valid.
-        // Ini mencegah gate terlalu ketat yang memblokir peserta valid dengan status pending.
-        $tatc_user_exists = false;
-        if (!$approved_reg && $tatc_role === 'PESERTA') {
-            // Cek di tabel amto_registrations dengan status apapun (pending, dll)
-            $any_reg = $DB->get_record_select(
-                'amto_registrations',
-                'LOWER(email) = :e',
-                ['e' => $email],
-                '*',
-                IGNORE_MULTIPLE
-            );
-            $tatc_user_exists = !empty($any_reg);
-        }
-
-        // Only auto-provision Moodle account if user is one of the core RBAC accounts,
-        // non-student staff, has an approved registration, or is a registered PESERTA (any status)
+        // Only auto-provision Moodle account if user is one of the core RBAC accounts, non-student staff, or has an approved registration.
+        // Participants with pending, rejected, or no registration cannot enter LMS until approved by Admin / Training Manager.
         $can_provision = isset($email_role_map[$email])
             || in_array($tatc_role, ['SUPERADMIN', 'ADMIN', 'INSTRUKTUR', 'INSTRUCTOR'], true)
-            || !empty($approved_reg)
-            || $tatc_user_exists;
+            || !empty($approved_reg);
         if (!$can_provision) {
             if (isloggedin() && !isguestuser()) {
                 require_logout();
