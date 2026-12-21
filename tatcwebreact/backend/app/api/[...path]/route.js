@@ -1413,7 +1413,24 @@ export async function GET(request, context) {
       ).catch(() => [[]]);
       const lms_account = moodleUsers[0] || null;
 
-      return ok({ schedules, registrations, lms_account });
+      const [bpCountRows] = await pool.query(
+        `SELECT COUNT(*) AS total
+           FROM batch_participants bp
+           JOIN participants p ON p.id = bp.participant_id
+          WHERE LOWER(p.email) = LOWER(?) AND p.deleted_at IS NULL`,
+        [session.email]
+      ).catch(() => [[{ total: 0 }]]);
+      let moodleEnrolCount = 0;
+      if (lms_account?.id) {
+        const [meRows] = await pool.query(
+          `SELECT COUNT(*) AS total FROM moodle.mdl_user_enrolments WHERE userid = ? AND status = 0`,
+          [lms_account.id]
+        ).catch(() => [[{ total: 0 }]]);
+        moodleEnrolCount = Number(meRows[0]?.total || 0);
+      }
+      const enrolled_count = Number(bpCountRows[0]?.total || 0) + moodleEnrolCount;
+
+      return ok({ schedules, registrations, lms_account, enrolled_count });
     }
 
     if (route === 'admin/registrations') {
@@ -1595,11 +1612,16 @@ export async function POST(request, context) {
       if (username === 'admin' || username === 'guest') {
         return fail('Username tersebut sudah digunakan oleh sistem. Silakan gunakan username peserta lain.', 422);
       }
-      if (rawPassword.length < 8) {
+      const pool = connection();
+      const [existingMoodleUsers] = await pool.query(
+        'SELECT id FROM moodle.mdl_user WHERE (LOWER(email)=LOWER(?) OR LOWER(username)=LOWER(?)) AND deleted=0 AND suspended=0 LIMIT 1',
+        [email, username]
+      ).catch(() => [[]]);
+      const hasLmsAccount = Boolean(existingMoodleUsers[0]);
+
+      if ((!hasLmsAccount || rawPassword.length > 0) && rawPassword.length < 8) {
         return fail('Kata sandi wajib minimal 8 karakter sesuai kebijakan keamanan IAM-03.', 422);
       }
-
-      const pool = connection();
       let progName = 'Verifikasi Kelayakan Peserta (Eligibility Check AMTO)';
       if (scheduleId > 0) {
         const [sRows] = await pool.query('SELECT batch_code, program_name FROM moodle.mdl_amto_schedules WHERE id = ? LIMIT 1', [scheduleId]).catch(() => [[]]);
@@ -1616,7 +1638,7 @@ export async function POST(request, context) {
       const docIjazah = (data.doc_ijazah && typeof data.doc_ijazah.arrayBuffer === 'function') ? await saveFile(data.doc_ijazah, 'documents') : '';
       const docPendukung = (data.doc_pendukung && typeof data.doc_pendukung.arrayBuffer === 'function') ? await saveFile(data.doc_pendukung, 'documents') : '';
 
-      const passHash = (await bcrypt.hash(rawPassword, 10)).replace(/^\$2[ab]\$/, '$2y$');
+      const passHash = rawPassword ? (await bcrypt.hash(rawPassword, 10)).replace(/^\$2[ab]\$/, '$2y$') : '';
       const nowSec = Math.floor(Date.now() / 1000);
 
       // Check if this same person (by email, username, or NIK) already has an active registration record
@@ -1639,7 +1661,7 @@ export async function POST(request, context) {
               SET username=?, fullname=?, nik=?, email=?, phone=?, organization=?, amel_no=?,
                   schedule_id=CASE WHEN ?>0 THEN ? ELSE schedule_id END,
                   program_name=CASE WHEN ?>0 THEN ? ELSE program_name END,
-                  password_hash=?,
+                  password_hash=CASE WHEN ?<>'' THEN ? ELSE password_hash END,
                   doc_ktp=CASE WHEN ?<>'' THEN ? ELSE doc_ktp END,
                   doc_ijazah=CASE WHEN ?<>'' THEN ? ELSE doc_ijazah END,
                   doc_pendukung=CASE WHEN ?<>'' THEN ? ELSE doc_pendukung END,
@@ -1651,7 +1673,7 @@ export async function POST(request, context) {
             username, fullname, nik, email, phone, organization, amel_no,
             scheduleId, scheduleId,
             scheduleId, progName,
-            passHash,
+            passHash, passHash,
             docKtp, docKtp,
             docIjazah, docIjazah,
             docPendukung, docPendukung,
@@ -1707,10 +1729,17 @@ export async function POST(request, context) {
             ).catch(() => [[]]);
             if (existUsers[0]) {
               targetUserId = existUsers[0].id;
-              await pool.query(
-                'UPDATE moodle.mdl_user SET confirmed=1, suspended=0, firstname=?, lastname=?, email=?, password=?, timemodified=? WHERE id=?',
-                [firstname, lastname, reg.email, reg.password_hash, nowSec, targetUserId]
-              ).catch(() => {});
+              if (reg.password_hash) {
+                await pool.query(
+                  'UPDATE moodle.mdl_user SET confirmed=1, suspended=0, firstname=?, lastname=?, email=?, password=?, timemodified=? WHERE id=?',
+                  [firstname, lastname, reg.email, reg.password_hash, nowSec, targetUserId]
+                ).catch(() => {});
+              } else {
+                await pool.query(
+                  'UPDATE moodle.mdl_user SET confirmed=1, suspended=0, firstname=?, lastname=?, email=?, timemodified=? WHERE id=?',
+                  [firstname, lastname, reg.email, nowSec, targetUserId]
+                ).catch(() => {});
+              }
             } else {
               const [insU] = await pool.query(
                 `INSERT INTO moodle.mdl_user
@@ -1729,6 +1758,41 @@ export async function POST(request, context) {
                     'INSERT INTO moodle.mdl_role_assignments (roleid, contextid, userid, timemodified, modifierid) VALUES (?, 1, ?, ?, 2)',
                     [r.id, targetUserId, nowSec]
                   ).catch(() => {});
+                }
+              }
+            }
+            if (Number(reg.schedule_id) > 0) {
+              const [schedRows] = await pool.query(
+                'SELECT batch_code FROM moodle.mdl_amto_schedules WHERE id = ? LIMIT 1',
+                [reg.schedule_id]
+              ).catch(() => [[]]);
+              const batchCode = schedRows[0]?.batch_code;
+              if (batchCode) {
+                const [batchRows] = await pool.query(
+                  'SELECT id FROM batches WHERE code = ? AND deleted_at IS NULL LIMIT 1',
+                  [batchCode]
+                ).catch(() => [[]]);
+                const batchId = batchRows[0]?.id;
+                if (batchId) {
+                  const [pRows] = await pool.query(
+                    'SELECT id FROM participants WHERE LOWER(email) = LOWER(?) AND deleted_at IS NULL LIMIT 1',
+                    [reg.email]
+                  ).catch(() => [[]]);
+                  let participantId = pRows[0]?.id || 0;
+                  if (!participantId) {
+                    const [insP] = await pool.query(
+                      `INSERT INTO participants (participant_number, full_name, phone, email, status, nik, institution, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?, NOW(), NOW())`,
+                      [reg.registration_no, reg.fullname, reg.phone || '', reg.email, String(reg.nik || '').slice(0, 20), reg.organization || '']
+                    ).catch(() => [{ insertId: 0 }]);
+                    participantId = insP.insertId || 0;
+                  }
+                  if (participantId > 0) {
+                    await pool.query(
+                      'INSERT IGNORE INTO batch_participants (batch_id, participant_id, status) VALUES (?, ?, ?)',
+                      [batchId, participantId, 'ENROLLED']
+                    ).catch(() => {});
+                  }
                 }
               }
             }

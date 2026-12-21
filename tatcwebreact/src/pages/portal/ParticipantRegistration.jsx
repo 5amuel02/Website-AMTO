@@ -9,6 +9,7 @@ const ParticipantRegistration = () => {
   const [schedules, setSchedules] = useState([]);
   const [registrations, setRegistrations] = useState([]);
   const [lmsAccount, setLmsAccount] = useState(null);
+  const [enrolledCount, setEnrolledCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(true);
@@ -69,9 +70,18 @@ const ParticipantRegistration = () => {
         setSchedules(json.data.schedules || []);
         const lmsAcc = json.data.lms_account || null;
         setLmsAccount(lmsAcc);
+        if (lmsAcc) {
+          setForm(prev => ({
+            ...prev,
+            username: lmsAcc.username || prev.username,
+            email: lmsAcc.email || prev.email,
+          }));
+        }
+        const enrolCount = Number(json.data.enrolled_count || 0);
+        setEnrolledCount(enrolCount);
         const regs = json.data.registrations || [];
         setRegistrations(regs);
-        const alreadyReg = Boolean(lmsAcc) || regs.some(r => ['approved', 'accepted', 'pending'].includes(String(r.status || '').toLowerCase()));
+        const alreadyReg = enrolCount > 0 || regs.some(r => ['approved', 'accepted', 'pending'].includes(String(r.status || '').toLowerCase()));
         setShowForm(!alreadyReg);
       }
     } catch (err) {
@@ -93,7 +103,7 @@ const ParticipantRegistration = () => {
       setNotice({ type: 'error', text: 'Mohon lengkapi seluruh kolom wajib bertanda bintang (*).' });
       return;
     }
-    if (form.password.length < 8) {
+    if (!lmsAccount && form.password.length < 8) {
       setNotice({ type: 'error', text: 'Password Akun LMS wajib minimal 8 karakter sesuai standar keamanan IAM-03.' });
       return;
     }
@@ -170,7 +180,7 @@ const ParticipantRegistration = () => {
     marginBottom: '6px',
   };
 
-  const isAlreadyRegistered = Boolean(lmsAccount) || registrations.some(r => ['approved', 'accepted', 'pending'].includes(String(r.status || '').toLowerCase()));
+  const isAlreadyRegistered = enrolledCount > 0 || registrations.some(r => ['approved', 'accepted', 'pending'].includes(String(r.status || '').toLowerCase()));
 
   return (
     <div style={{ padding: '1.75rem 1.5rem 3rem', maxWidth: '1140px', margin: '0 auto' }}>
@@ -248,53 +258,71 @@ const ParticipantRegistration = () => {
       )}
 
       {/* STATUS AKUN LMS E-LEARNING BANNER */}
-      <div style={{
-        padding: '1.15rem 1.5rem',
-        borderRadius: '14px',
-        marginBottom: '1.5rem',
-        display: 'flex',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: '1rem',
-        background: lmsAccount ? '#f0fdf4' : '#fffbeb',
-        border: `1px solid ${lmsAccount ? '#bbf7d0' : '#fde68a'}`
-      }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span style={{
-              display: 'inline-block',
-              padding: '3px 10px',
-              borderRadius: '999px',
-              fontSize: '0.75rem',
-              fontWeight: 800,
-              background: lmsAccount ? '#16a34a' : '#d97706',
-              color: '#ffffff'
-            }}>
-              {lmsAccount ? 'TERDAFTAR & AKTIF DI LMS' : 'BELUM TERDAFTAR DI LMS E-LEARNING'}
-            </span>
-            <strong style={{ fontSize: '0.95rem', color: lmsAccount ? '#14532d' : '#78350f' }}>
-              Status Akun LMS E-Learning AMTO (localhost:8080)
-            </strong>
-          </div>
-          <div style={{ fontSize: '0.86rem', color: lmsAccount ? '#166534' : '#92400e', lineHeight: 1.5 }}>
-            {lmsAccount ? (
-              <>Akun Anda sudah terdaftar di LMS dengan username <strong>{lmsAccount.username}</strong> ({lmsAccount.email}) dan siap mengakses kelas, materi, ujian CBT, serta logbook.</>
-            ) : (
-              <>Akun Portal TATC Anda (<strong>{user?.email}</strong>) belum memiliki akun LMS E-Learning yang terdaftar. Silakan ajukan pendaftaran di bawah ini dan tunggu persetujuan (<strong>Approve</strong>) dari Admin agar akun LMS Anda otomatis diaktifkan.</>
+      {(() => {
+        const isEnrolledInClass = Boolean(lmsAccount) && enrolledCount > 0;
+        const badgeBg = isEnrolledInClass ? '#16a34a' : '#d97706';
+        const boxBg = isEnrolledInClass ? '#f0fdf4' : '#fffbeb';
+        const boxBorder = isEnrolledInClass ? '#bbf7d0' : '#fde68a';
+        const titleColor = isEnrolledInClass ? '#14532d' : '#78350f';
+        const textColor = isEnrolledInClass ? '#166534' : '#92400e';
+        const badgeLabel = !lmsAccount
+          ? 'BELUM TERDAFTAR DI LMS E-LEARNING'
+          : isEnrolledInClass
+            ? 'TERDAFTAR & AKTIF DI LMS'
+            : 'AKUN LMS AKTIF • BELUM MASUK KELAS';
+
+        return (
+          <div style={{
+            padding: '1.15rem 1.5rem',
+            borderRadius: '14px',
+            marginBottom: '1.5rem',
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            background: boxBg,
+            border: `1px solid ${boxBorder}`
+          }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                <span style={{
+                  display: 'inline-block',
+                  padding: '3px 10px',
+                  borderRadius: '999px',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  background: badgeBg,
+                  color: '#ffffff'
+                }}>
+                  {badgeLabel}
+                </span>
+                <strong style={{ fontSize: '0.95rem', color: titleColor }}>
+                  Status Akun LMS E-Learning AMTO (localhost:8080)
+                </strong>
+              </div>
+              <div style={{ fontSize: '0.86rem', color: textColor, lineHeight: 1.5 }}>
+                {!lmsAccount ? (
+                  <>Akun Portal TATC Anda (<strong>{user?.email}</strong>) belum memiliki akun LMS E-Learning yang terdaftar. Silakan ajukan pendaftaran di bawah ini dan tunggu persetujuan (<strong>Approve</strong>) dari Admin agar akun LMS Anda otomatis diaktifkan.</>
+                ) : isEnrolledInClass ? (
+                  <>Akun Anda sudah terdaftar di LMS dengan username <strong>{lmsAccount.username}</strong> ({lmsAccount.email}) dan siap mengakses kelas, materi, ujian CBT, serta logbook.</>
+                ) : (
+                  <>Akun login LMS Anda dengan username <strong>{lmsAccount.username}</strong> ({lmsAccount.email}) sudah aktif, tetapi Anda <strong>belum terdaftar pada program/kelas pelatihan apa pun</strong>. Silakan pilih program &amp; lengkapi formulir pendaftaran di bawah ini.</>
+                )}
+              </div>
+            </div>
+            {lmsAccount && (
+              <a
+                href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user?.email || lmsAccount.email)}&role=PESERTA&target=/my/`}
+                className="btn btn-primary"
+                style={{ padding: '8px 16px', borderRadius: '10px', fontSize: '0.85rem', textDecoration: 'none', whiteSpace: 'nowrap' }}
+              >
+                Masuk ke LMS E-Learning
+              </a>
             )}
           </div>
-        </div>
-        {lmsAccount && (
-          <a
-            href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user?.email || lmsAccount.email)}&role=PESERTA&target=/my/`}
-            className="btn btn-primary"
-            style={{ padding: '8px 16px', borderRadius: '10px', fontSize: '0.85rem', textDecoration: 'none', whiteSpace: 'nowrap' }}
-          >
-            Masuk ke LMS E-Learning
-          </a>
-        )}
-      </div>
+        );
+      })()}
 
       {/* PANEL 1: TABEL PANTAU STATUS REGISTRASI & ELIGIBILITY PESERTA */}
       <div style={{
@@ -489,13 +517,16 @@ const ParticipantRegistration = () => {
               </div>
 
               <div>
-                <label style={labelStyle}>Username Akun LMS *</label>
+                <label style={labelStyle}>
+                  Username Akun LMS * {lmsAccount && <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>(Sudah aktif)</span>}
+                </label>
                 <input
                   type="text"
-                  style={inputStyle}
+                  style={{ ...inputStyle, ...(lmsAccount ? { opacity: 0.75, cursor: 'not-allowed' } : {}) }}
                   placeholder="Contoh: andipratama (huruf kecil tanpa spasi)"
                   value={form.username}
                   onChange={(e) => setForm({ ...form, username: e.target.value.toLowerCase().replace(/\s+/g, '') })}
+                  readOnly={Boolean(lmsAccount)}
                   required
                 />
               </div>
@@ -513,13 +544,16 @@ const ParticipantRegistration = () => {
               </div>
 
               <div>
-                <label style={labelStyle}>Alamat Email Resmi *</label>
+                <label style={labelStyle}>
+                  Alamat Email Resmi * {lmsAccount && <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>(Terkait akun)</span>}
+                </label>
                 <input
                   type="email"
-                  style={inputStyle}
+                  style={{ ...inputStyle, ...(lmsAccount ? { opacity: 0.75, cursor: 'not-allowed' } : {}) }}
                   placeholder="nama@perusahaan.com"
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  readOnly={Boolean(lmsAccount)}
                   required
                 />
               </div>
@@ -559,17 +593,19 @@ const ParticipantRegistration = () => {
                 />
               </div>
 
-              <div>
-                <label style={labelStyle}>Password Akun LMS (Min. 8 Karakter - Standar IAM-03) *</label>
-                <input
-                  type="password"
-                  style={inputStyle}
-                  placeholder="Min. 8 karakter kombinasi huruf & angka"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  required
-                />
-              </div>
+              {!lmsAccount && (
+                <div>
+                  <label style={labelStyle}>Password Akun LMS (Min. 8 Karakter - Standar IAM-03) *</label>
+                  <input
+                    type="password"
+                    style={inputStyle}
+                    placeholder="Min. 8 karakter kombinasi huruf & angka"
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    required
+                  />
+                </div>
+              )}
             </div>
 
             <div style={{ marginBottom: '1.15rem' }}>

@@ -20,8 +20,7 @@
     "next": "^15.5.7",
     "nodemailer": "^9.1.1",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "tatc-web-frontend": "file:.."
+    "react-dom": "^19.2.8"
   },
   "devDependencies": {
     "prisma": "^6.4.1"
