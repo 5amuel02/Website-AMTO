@@ -156,6 +156,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $exam_id = required_param('exam_id', PARAM_INT);
         $exam = $DB->get_record('amto_exams', ['id' => $exam_id]);
         if ($exam) {
+            if ($rbac_role === 'student' && !amto_student_can_access_batch((string)$exam->batch_code)) {
+                header('Location: /amto/ujian_logbook.php?tab=ujian&msg=' . urlencode('Quiz ini belum terbuka. Program terkait harus disetujui admin terlebih dahulu.'));
+                exit;
+            }
             if (amto_late_work_blocked($exam, true)) {
                 header('Location: /amto/ujian_logbook.php?tab=ujian&msg=' . urlencode("Waktu Quiz / Ujian {$exam->exam_code} sudah habis. Quiz ini tidak bisa dikerjakan lagi."));
                 exit;
@@ -359,6 +363,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $answer_text = trim(optional_param('answer_text', '', PARAM_TEXT));
         $asg = $DB->get_record('amto_assignments', ['id' => $assign_id]);
         if ($asg) {
+            if ($rbac_role === 'student' && !amto_student_can_access_batch((string)$asg->batch_code)) {
+                header('Location: /amto/ujian_logbook.php?tab=assignment&msg=' . urlencode('Tugas ini belum terbuka. Program terkait harus disetujui admin terlebih dahulu.'));
+                exit;
+            }
             if (amto_late_work_blocked($asg)) {
                 header('Location: /amto/ujian_logbook.php?tab=assignment&msg=' . urlencode("Waktu tugas \"{$asg->title}\" sudah habis. Tugas ini tidak bisa dikumpulkan lagi."));
                 exit;
@@ -599,6 +607,25 @@ foreach ($raw_schedules as $rs) {
         continue;
     }
     $schedules[$rs->id] = $rs;
+}
+
+if ($is_student) {
+    $allowed_batches = amto_student_approved_batch_codes();
+    foreach ($exams as $exam_id => $exam_row) {
+        if (!in_array((string)$exam_row->batch_code, $allowed_batches, true)) {
+            unset($exams[$exam_id]);
+        }
+    }
+    foreach ($assignments as $assign_id => $assign_row) {
+        if (!in_array((string)$assign_row->batch_code, $allowed_batches, true)) {
+            unset($assignments[$assign_id]);
+        }
+    }
+    foreach ($schedules as $sched_id => $sched_row) {
+        if (!in_array((string)$sched_row->batch_code, $allowed_batches, true)) {
+            unset($schedules[$sched_id]);
+        }
+    }
 }
 
 $editing_exam = ($edit_exam_id > 0 && isset($exams[$edit_exam_id])) ? $exams[$edit_exam_id] : null;

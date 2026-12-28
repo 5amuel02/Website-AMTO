@@ -71,8 +71,7 @@ const ParticipantRegistration = () => {
         setLmsAccount(lmsAcc);
         const regs = json.data.registrations || [];
         setRegistrations(regs);
-        const alreadyReg = Boolean(lmsAcc) || regs.some(r => ['approved', 'accepted', 'pending'].includes(String(r.status || '').toLowerCase()));
-        setShowForm(!alreadyReg);
+        setShowForm(true);
       }
     } catch (err) {
       console.error('Failed to load AMTO registration data:', err);
@@ -85,6 +84,15 @@ const ParticipantRegistration = () => {
     fetchRegistrationData();
   }, [fetchRegistrationData]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const scheduleId = params.get('schedule_id');
+    if (scheduleId) {
+      setForm(prev => ({ ...prev, schedule_id: scheduleId }));
+      setShowForm(true);
+    }
+  }, []);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setNotice(null);
@@ -93,7 +101,11 @@ const ParticipantRegistration = () => {
       setNotice({ type: 'error', text: 'Mohon lengkapi seluruh kolom wajib bertanda bintang (*).' });
       return;
     }
-    if (form.password.length < 8) {
+    if (!form.schedule_id || form.schedule_id === '0') {
+      setNotice({ type: 'error', text: 'Pilih program / batch pelatihan yang dituju. Setiap program dicek terpisah.' });
+      return;
+    }
+    if (!lmsAccount && form.password.length < 8) {
       setNotice({ type: 'error', text: 'Password Akun LMS wajib minimal 8 karakter sesuai standar keamanan IAM-03.' });
       return;
     }
@@ -170,7 +182,11 @@ const ParticipantRegistration = () => {
     marginBottom: '6px',
   };
 
-  const isAlreadyRegistered = Boolean(lmsAccount) || registrations.some(r => ['approved', 'accepted', 'pending'].includes(String(r.status || '').toLowerCase()));
+  const takenScheduleIds = new Set(
+    registrations
+      .filter(r => ['approved', 'accepted', 'pending'].includes(String(r.status || '').toLowerCase()))
+      .map(r => String(r.schedule_id || ''))
+  );
 
   return (
     <div style={{ padding: '1.75rem 1.5rem 3rem', maxWidth: '1140px', margin: '0 auto' }}>
@@ -216,18 +232,16 @@ const ParticipantRegistration = () => {
           >
             Refresh Status Verifikasi
           </button>
-          {!isAlreadyRegistered && (
-            <button
-              type="button"
-              onClick={() => setShowForm(v => !v)}
-              style={{
-                padding: '9px 16px', borderRadius: '10px', border: 'none',
-                background: '#ffffff', color: '#b91c1c', fontWeight: 700, fontSize: '0.86rem', cursor: 'pointer'
-              }}
-            >
-              {showForm ? 'Sembunyikan Form' : '+ Buka Form Registrasi Baru'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowForm(v => !v)}
+            style={{
+              padding: '9px 16px', borderRadius: '10px', border: 'none',
+              background: '#ffffff', color: '#b91c1c', fontWeight: 700, fontSize: '0.86rem', cursor: 'pointer'
+            }}
+          >
+            {showForm ? 'Sembunyikan Form' : '+ Daftar Program Lain'}
+          </button>
         </div>
       </div>
 
@@ -279,7 +293,7 @@ const ParticipantRegistration = () => {
           </div>
           <div style={{ fontSize: '0.86rem', color: lmsAccount ? '#166534' : '#92400e', lineHeight: 1.5 }}>
             {lmsAccount ? (
-              <>Akun Anda sudah terdaftar di LMS dengan username <strong>{lmsAccount.username}</strong> ({lmsAccount.email}) dan siap mengakses kelas, materi, ujian CBT, serta logbook.</>
+              <>Akun LMS Anda aktif dengan username <strong>{lmsAccount.username}</strong> ({lmsAccount.email}). Masuk LMS tidak berarti semua program sudah disetujui. Setiap program dicek terpisah, dan kelas baru terbuka setelah program itu di-approve.</>
             ) : (
               <>Akun Portal TATC Anda (<strong>{user?.email}</strong>) belum memiliki akun LMS E-Learning yang terdaftar. Silakan ajukan pendaftaran di bawah ini dan tunggu persetujuan (<strong>Approve</strong>) dari Admin agar akun LMS Anda otomatis diaktifkan.</>
             )}
@@ -448,8 +462,8 @@ const ParticipantRegistration = () => {
         )}
       </div>
 
-      {/* PANEL 2: FORMULIR PENDAFTARAN & VERIFIKASI KELAYAKAN PESERTA (HANYA MUNCUL JIKA BELUM TERDAFTAR) */}
-      {!isAlreadyRegistered && showForm && (
+      {/* PANEL 2: FORMULIR PENDAFTARAN PROGRAM. Tetap tersedia meskipun akun LMS sudah aktif. */}
+      {showForm && (
         <div style={{
           background: 'var(--surface-color)',
           border: '1px solid var(--border-color)',
@@ -560,29 +574,30 @@ const ParticipantRegistration = () => {
               </div>
 
               <div>
-                <label style={labelStyle}>Password Akun LMS (Min. 8 Karakter - Standar IAM-03) *</label>
+                <label style={labelStyle}>Password Akun LMS (Min. 8 Karakter - Standar IAM-03) {lmsAccount ? '(opsional jika akun sudah aktif)' : '*'}</label>
                 <input
                   type="password"
                   style={inputStyle}
-                  placeholder="Min. 8 karakter kombinasi huruf & angka"
+                  placeholder={lmsAccount ? 'Kosongkan jika memakai akun LMS yang sudah aktif' : 'Min. 8 karakter kombinasi huruf & angka'}
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  required
+                  required={!lmsAccount}
                 />
               </div>
             </div>
 
             <div style={{ marginBottom: '1.15rem' }}>
-              <label style={labelStyle}>Tujuan Verifikasi Kelayakan / Jadwal Pelatihan (Opsional jika jadwal belum dibuat)</label>
+              <label style={labelStyle}>Program / Batch Pelatihan yang Dituju *</label>
               <select
                 style={inputStyle}
                 value={form.schedule_id}
                 onChange={(e) => setForm({ ...form, schedule_id: e.target.value })}
+                required
               >
-                <option value="0">Verifikasi Kelayakan Peserta Umum (Eligibility Check AMTO CASR Part 147)</option>
+                <option value="0">Pilih program / batch</option>
                 {schedules.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    [{s.batch_code}] {s.program_name} — Mulai: {s.start_date} ({s.room_location})
+                  <option key={s.id} value={s.id} disabled={takenScheduleIds.has(String(s.id))}>
+                    [{s.batch_code}] {s.program_name} — Mulai: {s.start_date} ({s.room_location}){takenScheduleIds.has(String(s.id)) ? ' (sudah diajukan)' : ''}
                   </option>
                 ))}
               </select>

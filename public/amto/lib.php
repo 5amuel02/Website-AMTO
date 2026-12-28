@@ -438,6 +438,59 @@ function amto_ensure_tables(): void {
 }
 
 /**
+ * Approved schedule ids for the logged-in participant.
+ * LMS account access and class access are separate: one approval opens the account,
+ * but a class opens only after that program registration is approved.
+ */
+function amto_student_approved_schedule_ids(): array {
+    global $DB, $USER;
+    if (!isloggedin() || isguestuser()) {
+        return [];
+    }
+    $rows = $DB->get_records_select(
+        'amto_registrations',
+        "LOWER(status) = 'approved' AND schedule_id > 0 AND (userid = :uid OR LOWER(username) = LOWER(:uname) OR LOWER(email) = LOWER(:email))",
+        ['uid' => $USER->id, 'uname' => $USER->username, 'email' => $USER->email]
+    );
+    $ids = [];
+    foreach ($rows as $row) {
+        $ids[] = (int)$row->schedule_id;
+    }
+    return array_values(array_unique($ids));
+}
+
+/**
+ * Batch codes of classes the logged-in participant may open.
+ */
+function amto_student_approved_batch_codes(): array {
+    global $DB;
+    $codes = [];
+    foreach (amto_student_approved_schedule_ids() as $sid) {
+        $sched = $DB->get_record('amto_schedules', ['id' => $sid], 'id, batch_code');
+        if ($sched && trim((string)$sched->batch_code) !== '') {
+            $codes[] = (string)$sched->batch_code;
+        }
+    }
+    return $codes;
+}
+
+/**
+ * Whether the logged-in participant has an approved registration for this batch.
+ */
+function amto_student_can_access_batch(string $batch_code): bool {
+    $batch_code = trim($batch_code);
+    if ($batch_code === '') {
+        return false;
+    }
+    foreach (amto_student_approved_batch_codes() as $code) {
+        if (strcasecmp($code, $batch_code) === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Read the instructor choice for work after the deadline.
  * 1 = still allowed, and the result is marked late. 0 = closed after the deadline.
  */
@@ -638,12 +691,19 @@ function amto_sync_cross_db(bool $force = false): void {
                 $mstat = 'rejected';
             }
 
+            $sched = $DB->get_record('amto_schedules', ['batch_code' => $tr->batch_code]);
+            $sync_schedule_id = $sched ? (int)$sched->id : 0;
             $existing_mreg = $DB->get_record_sql(
-                "SELECT * FROM {amto_registrations} WHERE registration_no = :r OR (LOWER(email) = :e AND email <> '') LIMIT 1",
-                ['r' => $reg_no, 'e' => $email]
+                "SELECT * FROM {amto_registrations}
+                  WHERE LOWER(status) NOT IN ('void', 'voided')
+                    AND (registration_no = :r OR (LOWER(email) = :e AND email <> '' AND schedule_id = :sid))
+                  LIMIT 1",
+                ['r' => $reg_no, 'e' => $email, 'sid' => $sync_schedule_id]
             );
             if (!$existing_mreg) {
-                $sched = $DB->get_record('amto_schedules', ['batch_code' => $tr->batch_code]);
+                if ($DB->record_exists('amto_registrations', ['registration_no' => $reg_no])) {
+                    $reg_no = 'REG-TATC-' . str_pad((string)$tr->reg_id, 4, '0', STR_PAD_LEFT);
+                }
                 $uname = $email !== '' ? preg_replace('/[^a-z0-9]/', '', explode('@', $email)[0]) : ('peserta' . $tr->reg_id);
                 if ($uname === '') {
                     $uname = 'peserta' . $tr->reg_id;
@@ -1110,6 +1170,22 @@ function amto_login_moodle_user_from_tatc(string $email, string $tatc_role = 'PE
                 "username={$uname}, email={$email}, tatc_role={$tatc_role}",
                 'Akun pengguna baru dibuat otomatis melalui jembatan SSO terverifikasi HMAC (LOG-02).'
             );
+        }
+    }
+
+    if ($target_user && !isset($email_role_map[$email]) && !in_array($tatc_role, ['SUPERADMIN', 'ADMIN', 'INSTRUKTUR', 'INSTRUCTOR'], true)) {
+        $approved_existing = $DB->get_record_select(
+            'amto_registrations',
+            'LOWER(email) = :e AND status = \'approved\'',
+            ['e' => $email],
+            'id',
+            IGNORE_MULTIPLE
+        );
+        if (empty($approved_existing)) {
+            if (isloggedin() && !isguestuser()) {
+                require_logout();
+            }
+            return null;
         }
     }
 
@@ -1856,8 +1932,8 @@ function amto_render_operational_dashboard(): string {
             </div>
             <div class="tatc-stat-card">
                 <div>
-                    <div class="tatc-stat-label">Jadwal Batch Tersedia</div>
-                    <div class="tatc-stat-value"><?php echo $total_sched; ?> Batch</div>
+                    <div class="tatc-stat-label">Kelas yang Sudah Disetujui</div>
+                    <div class="tatc-stat-value"><?php echo count(amto_student_approved_schedule_ids()); ?> Kelas</div>
                 </div>
                 <div class="tatc-stat-icon">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>

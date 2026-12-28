@@ -692,32 +692,19 @@ foreach ($raw_assignments as $ra) {
     $all_assignments[] = $ra;
 }
 
-$selected_class = ($class_id > 0 && isset($schedules[$class_id])) ? $schedules[$class_id] : null;
-
-// Auto-enroll active LMS student into the class when they open/enter the class syllabus
-if ($selected_class && $role === 'student' && isloggedin() && !isguestuser()) {
-    $already_in_class = $DB->get_record_select(
-        'amto_registrations',
-        'schedule_id = :sid AND (userid = :uid OR LOWER(username) = LOWER(:uname) OR LOWER(email) = LOWER(:uemail)) AND LOWER(status) NOT IN (\'void\', \'voided\')',
-        ['sid' => $selected_class->id, 'uid' => $USER->id, 'uname' => $USER->username, 'uemail' => $USER->email],
-        '*',
-        IGNORE_MULTIPLE
-    );
-    if (!$already_in_class) {
-        $general_reg = $DB->get_record_select(
-            'amto_registrations',
-            'schedule_id = 0 AND (userid = :uid OR LOWER(username) = LOWER(:uname) OR LOWER(email) = LOWER(:uemail)) AND LOWER(status) NOT IN (\'void\', \'voided\')',
-            ['uid' => $USER->id, 'uname' => $USER->username, 'uemail' => $USER->email],
-            '*',
-            IGNORE_MULTIPLE
-        );
-        if ($general_reg) {
-            $general_reg->schedule_id = (int)$selected_class->id;
-            $general_reg->program_name = $selected_class->batch_code . ' – ' . $selected_class->program_name;
-            $general_reg->timemodified = time();
-            $DB->update_record('amto_registrations', $general_reg);
+if ($role === 'student' && isloggedin() && !isguestuser()) {
+    $approved_schedule_ids = amto_student_approved_schedule_ids();
+    foreach ($schedules as $sid => $sc) {
+        if (!in_array((int)$sid, $approved_schedule_ids, true)) {
+            unset($schedules[$sid]);
         }
     }
+}
+
+$selected_class = ($class_id > 0 && isset($schedules[$class_id])) ? $schedules[$class_id] : null;
+if ($class_id > 0 && !$selected_class && $role === 'student') {
+    $notice_msg = 'Kelas ini belum terbuka. Program harus disetujui admin terlebih dahulu.';
+    $notice_type = 'danger';
 }
 
 // Auto-migrate any orphaned materials in this class into a Wadah Bab (mdl_amto_chapters) if not linked yet
@@ -1480,7 +1467,7 @@ echo amto_render_shared_styles();
     // Fetch enrolled/approved students for this class (for CeLOE Attendance & Participants & Grades)
     $enrolled_regs = $DB->get_records_select(
         'amto_registrations',
-        '(schedule_id = :sid OR schedule_id = 0) AND status = \'approved\'',
+        'schedule_id = :sid AND status = \'approved\'',
         ['sid' => $selected_class->id],
         'fullname ASC'
     );

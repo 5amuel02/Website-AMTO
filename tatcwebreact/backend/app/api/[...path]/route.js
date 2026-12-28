@@ -1595,18 +1595,16 @@ export async function POST(request, context) {
       if (username === 'admin' || username === 'guest') {
         return fail('Username tersebut sudah digunakan oleh sistem. Silakan gunakan username peserta lain.', 422);
       }
-      if (rawPassword.length < 8) {
-        return fail('Kata sandi wajib minimal 8 karakter sesuai kebijakan keamanan IAM-03.', 422);
+      if (scheduleId <= 0) {
+        return fail('Pilih program / batch pelatihan yang dituju. Setiap program dicek terpisah.', 422);
       }
 
       const pool = connection();
-      let progName = 'Verifikasi Kelayakan Peserta (Eligibility Check AMTO)';
-      if (scheduleId > 0) {
-        const [sRows] = await pool.query('SELECT batch_code, program_name FROM moodle.mdl_amto_schedules WHERE id = ? LIMIT 1', [scheduleId]).catch(() => [[]]);
-        if (sRows[0]) {
-          progName = `${sRows[0].batch_code} – ${sRows[0].program_name}`;
-        }
+      const [sRows] = await pool.query('SELECT id, batch_code, program_name, status FROM moodle.mdl_amto_schedules WHERE id = ? LIMIT 1', [scheduleId]).catch(() => [[]]);
+      if (!sRows[0] || ['void', 'voided'].includes(String(sRows[0].status || '').toLowerCase())) {
+        return fail('Program / batch yang dipilih tidak ditemukan.', 404);
       }
+      const progName = `${sRows[0].batch_code} – ${sRows[0].program_name}`;
 
       const [lastRows] = await pool.query('SELECT id FROM moodle.mdl_amto_registrations ORDER BY id DESC LIMIT 1').catch(() => [[]]);
       const nextNum = (lastRows[0]?.id ? Number(lastRows[0].id) : 0) + 1;
@@ -1616,20 +1614,36 @@ export async function POST(request, context) {
       const docIjazah = (data.doc_ijazah && typeof data.doc_ijazah.arrayBuffer === 'function') ? await saveFile(data.doc_ijazah, 'documents') : '';
       const docPendukung = (data.doc_pendukung && typeof data.doc_pendukung.arrayBuffer === 'function') ? await saveFile(data.doc_pendukung, 'documents') : '';
 
-      const passHash = (await bcrypt.hash(rawPassword, 10)).replace(/^\$2[ab]\$/, '$2y$');
       const nowSec = Math.floor(Date.now() / 1000);
+      const [approvedRows] = await pool.query(
+        `SELECT id, password_hash FROM moodle.mdl_amto_registrations
+          WHERE status = 'approved'
+            AND (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?))
+          ORDER BY id ASC LIMIT 1`,
+        [email, username]
+      ).catch(() => [[]]);
+      if (rawPassword.length < 8 && !approvedRows[0]) {
+        return fail('Kata sandi wajib minimal 8 karakter sesuai kebijakan keamanan IAM-03.', 422);
+      }
+      const passHash = rawPassword.length >= 8
+        ? (await bcrypt.hash(rawPassword, 10)).replace(/^\$2[ab]\$/, '$2y$')
+        : String(approvedRows[0]?.password_hash || '');
 
-      // Check if this same person (by email, username, or NIK) already has an active registration record
+      // One person may register for several programs. Match only the same program.
       const [existingPersonRows] = await pool.query(
         `SELECT * FROM moodle.mdl_amto_registrations
           WHERE LOWER(status) NOT IN ('void', 'voided')
+            AND schedule_id = ?
             AND (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR (nik = ? AND nik <> ''))
           ORDER BY id ASC LIMIT 1`,
-        [email, username, nik]
+        [scheduleId, email, username, nik]
       ).catch(() => [[]]);
 
       let finalId = 0;
       let finalRegNo = regNo;
+      if (existingPersonRows[0] && String(existingPersonRows[0].status || '').toLowerCase() === 'approved') {
+        return fail('Anda sudah disetujui untuk program ini. Untuk program lain, ajukan pendaftaran baru.', 409);
+      }
       if (existingPersonRows[0]) {
         const ex = existingPersonRows[0];
         finalId = ex.id;
@@ -1637,9 +1651,9 @@ export async function POST(request, context) {
         await pool.query(
           `UPDATE moodle.mdl_amto_registrations
               SET username=?, fullname=?, nik=?, email=?, phone=?, organization=?, amel_no=?,
-                  schedule_id=CASE WHEN ?>0 THEN ? ELSE schedule_id END,
-                  program_name=CASE WHEN ?>0 THEN ? ELSE program_name END,
-                  password_hash=?,
+                  schedule_id=?,
+                  program_name=?,
+                  password_hash=CASE WHEN ?<>'' THEN ? ELSE password_hash END,
                   doc_ktp=CASE WHEN ?<>'' THEN ? ELSE doc_ktp END,
                   doc_ijazah=CASE WHEN ?<>'' THEN ? ELSE doc_ijazah END,
                   doc_pendukung=CASE WHEN ?<>'' THEN ? ELSE doc_pendukung END,
@@ -1649,9 +1663,9 @@ export async function POST(request, context) {
             WHERE id=?`,
           [
             username, fullname, nik, email, phone, organization, amel_no,
-            scheduleId, scheduleId,
-            scheduleId, progName,
-            passHash,
+            scheduleId,
+            progName,
+            passHash, passHash,
             docKtp, docKtp,
             docIjazah, docIjazah,
             docPendukung, docPendukung,
@@ -1707,10 +1721,17 @@ export async function POST(request, context) {
             ).catch(() => [[]]);
             if (existUsers[0]) {
               targetUserId = existUsers[0].id;
-              await pool.query(
-                'UPDATE moodle.mdl_user SET confirmed=1, suspended=0, firstname=?, lastname=?, email=?, password=?, timemodified=? WHERE id=?',
-                [firstname, lastname, reg.email, reg.password_hash, nowSec, targetUserId]
-              ).catch(() => {});
+              if (String(reg.password_hash || '').trim() !== '') {
+                await pool.query(
+                  'UPDATE moodle.mdl_user SET confirmed=1, suspended=0, firstname=?, lastname=?, email=?, password=?, timemodified=? WHERE id=?',
+                  [firstname, lastname, reg.email, reg.password_hash, nowSec, targetUserId]
+                ).catch(() => {});
+              } else {
+                await pool.query(
+                  'UPDATE moodle.mdl_user SET confirmed=1, suspended=0, firstname=?, lastname=?, email=?, timemodified=? WHERE id=?',
+                  [firstname, lastname, reg.email, nowSec, targetUserId]
+                ).catch(() => {});
+              }
             } else {
               const [insU] = await pool.query(
                 `INSERT INTO moodle.mdl_user

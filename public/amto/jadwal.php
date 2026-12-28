@@ -14,6 +14,7 @@ $PAGE->set_heading('Program & Jadwal Pelatihan AMTO');
 $role = amto_current_role();
 $rbac_role = amto_current_rbac_role();
 $can_manage_sched = in_array($rbac_role, ['admin', 'trainingmanager'], true);
+$amto_schedule_statuses = ['Open Registration', 'Ongoing', 'Completed'];
 $action = optional_param('action', '', PARAM_ALPHANUMEXT);
 $cat_filter = optional_param('cat', 'all', PARAM_TEXT);
 $msg = optional_param('msg', '', PARAM_TEXT);
@@ -38,6 +39,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage_sched) {
         $rec->schedule_time = trim(optional_param('schedule_time', 'Senin - Jumat, 08:00 - 16:00 WIB', PARAM_TEXT));
         $rec->quota = max(1, optional_param('quota', 24, PARAM_INT));
         $rec->status = trim(optional_param('status', 'Open Registration', PARAM_TEXT));
+        if (!in_array($rec->status, $amto_schedule_statuses, true)) {
+            $rec->status = 'Open Registration';
+        }
         $rec->timecreated = time();
 
         if ($rec->batch_code !== '' && $rec->program_name !== '') {
@@ -91,17 +95,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage_sched) {
         $sched_id = required_param('sched_id', PARAM_INT);
         $new_status = required_param('new_status', PARAM_TEXT);
         $sched = $DB->get_record('amto_schedules', ['id' => $sched_id]);
-        if ($sched) {
-            $old_st = $sched->status;
-            $sched->status = $new_status;
-            $DB->update_record('amto_schedules', $sched);
-            if (function_exists('amto_log_audit_event')) {
-                amto_log_audit_event('SCHEDULE_STATUS_UPDATE', 'amto_schedules', $sched_id, "status: {$old_st} -> {$new_status}", "Updated batch {$sched->batch_code} status");
-            }
-            $m = "Status jadwal {$sched->batch_code} diperbarui menjadi {$new_status}.";
+        if (!$sched || in_array(strtolower((string)$sched->status), ['void', 'voided'], true)) {
+            $m = 'Jadwal tidak ditemukan atau sudah dihapus.';
             header('Location: /amto/jadwal.php?msg=' . urlencode($m));
             exit;
         }
+        if (!in_array($new_status, $amto_schedule_statuses, true)) {
+            $m = 'Status jadwal tidak dikenali.';
+            header('Location: /amto/jadwal.php?msg=' . urlencode($m));
+            exit;
+        }
+        $old_st = $sched->status;
+        $sched->status = $new_status;
+        $DB->update_record('amto_schedules', $sched);
+        $portal_status = 'OPEN';
+        if ($new_status === 'Ongoing') {
+            $portal_status = 'ONGOING';
+        } else if ($new_status === 'Completed') {
+            $portal_status = 'COMPLETED';
+        }
+        try {
+            $DB->execute(
+                "UPDATE tatc_web.batches SET status = ?, updated_at = NOW() WHERE code = ? AND deleted_at IS NULL",
+                [$portal_status, $sched->batch_code]
+            );
+        } catch (Throwable $e) {
+            // Status LMS tetap tersimpan jika database portal sedang tidak tersedia.
+        }
+        if (function_exists('amto_log_audit_event')) {
+            amto_log_audit_event('SCHEDULE_STATUS_UPDATE', 'amto_schedules', $sched_id, "status: {$old_st} -> {$new_status}", "Updated batch {$sched->batch_code} status");
+        }
+        $m = "Status jadwal {$sched->batch_code} diperbarui menjadi {$new_status}.";
+        header('Location: /amto/jadwal.php?msg=' . urlencode($m));
+        exit;
     } else if ($action === 'delete_schedule') {
         $sched_id = required_param('sched_id', PARAM_INT);
         $sched = $DB->get_record('amto_schedules', ['id' => $sched_id]);
@@ -142,7 +168,42 @@ echo $OUTPUT->header();
 echo amto_render_shared_styles();
 ?>
 
-<div class="tatc-wrap">
+<style>
+body#page-amto-jadwal #page.drawers .main-inner,
+body#page-amto-jadwal .header-maxwidth {
+    max-width: 1200px !important;
+}
+.tatc-wrap.tatc-wrap-jadwal {
+    max-width: 1200px;
+    width: 100%;
+}
+.tatc-wrap-jadwal .tatc-table {
+    min-width: 0;
+}
+.tatc-status-form {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    margin-top: 8px;
+    min-width: 150px;
+}
+.tatc-status-form .tatc-select {
+    padding: 5px 8px;
+    font-size: 12px;
+}
+.tatc-badge-completed {
+    background: #e2e8f0;
+    color: #334155;
+}
+@media (max-width: 1100px) {
+    .tatc-wrap-jadwal .tatc-table-wrap {
+        overflow-x: auto;
+    }
+}
+</style>
+
+<div class="tatc-wrap tatc-wrap-jadwal">
     <!-- HERO BANNER -->
     <div class="tatc-hero">
         <div>
@@ -344,16 +405,21 @@ echo amto_render_shared_styles();
                         }
                         $reg_count = $DB->count_records_select(
                             'amto_registrations',
-                            "schedule_id = :sid AND LOWER(status) NOT IN ('void', 'voided', 'rejected')",
+                            "schedule_id = :sid AND LOWER(status) = 'approved'",
                             ['sid' => $s->id]
                         );
                         $is_my_batch = false;
+                        $my_batch_status = '';
                         if ($role === 'student' && isloggedin() && !isguestuser()) {
-                            $is_my_batch = $DB->record_exists_select(
+                            $my_batch_reg = $DB->get_record_select(
                                 'amto_registrations',
-                                'schedule_id = :sid AND (userid = :uid OR username = :uname)',
-                                ['sid' => $s->id, 'uid' => $USER->id, 'uname' => $USER->username]
+                                'schedule_id = :sid AND (userid = :uid OR LOWER(username) = LOWER(:uname) OR LOWER(email) = LOWER(:email)) AND LOWER(status) NOT IN (\'void\', \'voided\')',
+                                ['sid' => $s->id, 'uid' => $USER->id, 'uname' => $USER->username, 'email' => $USER->email],
+                                '*',
+                                IGNORE_MULTIPLE
                             );
+                            $my_batch_status = $my_batch_reg ? strtolower((string)$my_batch_reg->status) : '';
+                            $is_my_batch = ($my_batch_status === 'approved');
                         }
                         ?>
                         <tr>
@@ -384,8 +450,23 @@ echo amto_render_shared_styles();
                                     <span class="tatc-badge tatc-badge-open">Open Registration</span>
                                 <?php elseif ($s->status === 'Ongoing'): ?>
                                     <span class="tatc-badge tatc-badge-ongoing">Ongoing</span>
+                                <?php elseif ($s->status === 'Completed'): ?>
+                                    <span class="tatc-badge tatc-badge-completed">Completed</span>
                                 <?php else: ?>
                                     <span class="tatc-badge tatc-badge-pending"><?php echo s($s->status); ?></span>
+                                <?php endif; ?>
+                                <?php if ($can_manage_sched): ?>
+                                    <form method="post" action="/amto/jadwal.php" class="tatc-status-form">
+                                        <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
+                                        <input type="hidden" name="action" value="update_status">
+                                        <input type="hidden" name="sched_id" value="<?php echo (int)$s->id; ?>">
+                                        <select name="new_status" class="tatc-select" aria-label="Ubah status <?php echo s($s->batch_code); ?>">
+                                            <?php foreach ($amto_schedule_statuses as $status_option): ?>
+                                                <option value="<?php echo s($status_option); ?>" <?php echo ($s->status === $status_option) ? 'selected' : ''; ?>><?php echo s($status_option); ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <button type="submit" class="tatc-btn-outline" style="padding:5px 10px; font-size:12px;">Ubah Status</button>
+                                    </form>
                                 <?php endif; ?>
                             </td>
                             <td>
@@ -418,12 +499,22 @@ echo amto_render_shared_styles();
                                     </div>
                                 <?php elseif ($role === 'student' && isloggedin() && !isguestuser()): ?>
                                     <div class="d-flex flex-wrap gap-1">
+                                        <?php if ($my_batch_status === 'approved'): ?>
                                         <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>" class="tatc-btn-red" style="padding:7px 14px; font-size:12.5px;">
                                             Buka Kelas &amp; Silabus &rarr;
                                         </a>
                                         <a href="/amto/repository.php?class_id=<?php echo (int)$s->id; ?>#jadwalPresensiSection" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px; background:#f0fdf4; color:#15803d !important; border-color:#86efac; font-weight:700;">
                                             Rekap Presensi Saya
                                         </a>
+                                        <?php elseif ($my_batch_status === 'pending'): ?>
+                                            <span style="font-size:12px; color:#b45309; font-weight:700;">Menunggu verifikasi program ini</span>
+                                        <?php elseif ($s->status === 'Open Registration'): ?>
+                                            <a href="http://localhost:5173/portal/participant/registration?schedule_id=<?php echo (int)$s->id; ?>" class="tatc-btn-red" style="padding:7px 14px; font-size:12.5px;">
+                                                Daftar Program Ini
+                                            </a>
+                                        <?php else: ?>
+                                            <span style="font-size:12px; color:#94a3b8; font-weight:600;">Pendaftaran Tutup</span>
+                                        <?php endif; ?>
                                     </div>
                                 <?php else: ?>
                                     <?php if ($s->status === 'Open Registration'): ?>

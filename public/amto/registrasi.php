@@ -16,7 +16,12 @@ $PAGE->set_heading('Data & Verifikasi Registrasi Peserta');
 $role = amto_current_role();
 $rbac_role = amto_current_rbac_role();
 if ($role === 'student' || $role === 'guest') {
-    header('Location: http://localhost:5173/portal/participant/registration');
+    $portal_target = 'http://localhost:5173/portal/participant/registration';
+    $portal_schedule = optional_param('schedule_id', 0, PARAM_INT);
+    if ($portal_schedule > 0) {
+        $portal_target .= '?schedule_id=' . $portal_schedule;
+    }
+    header('Location: ' . $portal_target);
     exit;
 }
 $can_verify_reg = in_array($rbac_role, ['admin', 'trainingmanager', 'certofficer'], true);
@@ -27,6 +32,13 @@ $notice_type = 'success';
 $preselect_schedule = optional_param('schedule_id', 0, PARAM_INT);
 $filter_batch = optional_param('batch', '', PARAM_TEXT);
 $check_query = trim(optional_param('q', '', PARAM_TEXT));
+$filter_status = optional_param('status', 'all', PARAM_ALPHA);
+if (!in_array($filter_status, ['all', 'pending', 'approved', 'rejected'], true)) {
+    $filter_status = 'all';
+}
+$filter_program = trim(optional_param('program', '', PARAM_TEXT));
+$list_page = max(1, optional_param('page', 1, PARAM_INT));
+$list_per_page = 10;
 $action = optional_param('action', '', PARAM_ALPHA);
 $registered_flag = optional_param('registered', 0, PARAM_INT);
 $admin_msg = optional_param('admin_msg', '', PARAM_TEXT);
@@ -105,21 +117,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'register') {
     } else if ($username === 'admin' || $username === 'guest') {
         $notice_msg = 'Username tersebut sudah digunakan oleh sistem. Silakan gunakan username peserta lain.';
         $notice_type = 'danger';
-    } else if (strlen($raw_password) < 8) {
-        $notice_msg = 'Kata sandi wajib minimal 8 karakter sesuai kebijakan keamanan IAM-03.';
+    } else if ($schedule_id <= 0) {
+        $notice_msg = 'Pilih program / batch pelatihan yang dituju. Setiap program dicek terpisah.';
         $notice_type = 'danger';
     } else {
+        $sched = $DB->get_record('amto_schedules', ['id' => $schedule_id]);
+        $approved_existing = $DB->get_record_select(
+            'amto_registrations',
+            '(LOWER(username) = LOWER(:u) OR LOWER(email) = LOWER(:e)) AND status = \'approved\'',
+            ['u' => $username, 'e' => $email],
+            '*',
+            IGNORE_MULTIPLE
+        );
+        if (!$sched || in_array(strtolower((string)$sched->status), ['void', 'voided'], true)) {
+            $notice_msg = 'Program / batch yang dipilih tidak ditemukan.';
+            $notice_type = 'danger';
+        } else if (strlen($raw_password) < 8 && empty($approved_existing)) {
+            $notice_msg = 'Kata sandi wajib minimal 8 karakter sesuai kebijakan keamanan IAM-03.';
+            $notice_type = 'danger';
+        } else {
         $existing_reg = $DB->get_record_select(
             'amto_registrations',
-            '(LOWER(username) = LOWER(:u) OR LOWER(email) = LOWER(:e) OR (nik = :n AND nik <> \'\')) AND LOWER(status) NOT IN (\'void\', \'voided\')',
-            ['u' => $username, 'e' => $email, 'n' => $nik],
+            'schedule_id = :sid AND (LOWER(username) = LOWER(:u) OR LOWER(email) = LOWER(:e) OR (nik = :n AND nik <> \'\')) AND LOWER(status) NOT IN (\'void\', \'voided\')',
+            ['sid' => $schedule_id, 'u' => $username, 'e' => $email, 'n' => $nik],
             '*',
             IGNORE_MULTIPLE
         );
 
-        $sched = ($schedule_id > 0) ? $DB->get_record('amto_schedules', ['id' => $schedule_id]) : null;
-        $prog_name = $sched ? ($sched->batch_code . ' – ' . $sched->program_name) : 'Verifikasi Kelayakan Peserta (Eligibility Check AMTO)';
+        $prog_name = $sched->batch_code . ' – ' . $sched->program_name;
+        $password_hash = (strlen($raw_password) >= 8)
+            ? hash_internal_user_password($raw_password)
+            : (string)($approved_existing->password_hash ?? '');
 
+        if ($existing_reg && strtolower((string)$existing_reg->status) === 'approved') {
+            $notice_msg = 'Peserta ini sudah disetujui untuk program ' . $prog_name . '. Pendaftaran program lain harus diajukan sebagai baris baru.';
+            $notice_type = 'danger';
+        } else {
         if ($existing_reg) {
             $reg_no = $existing_reg->registration_no;
             $doc_ktp = amto_save_uploaded_doc('doc_ktp', $reg_no);
@@ -133,11 +166,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'register') {
             $existing_reg->phone = $phone;
             $existing_reg->organization = $organization ?: 'Mandiri / Umum';
             $existing_reg->amel_no = $amel_no;
-            if ($schedule_id > 0) {
-                $existing_reg->schedule_id = $schedule_id;
-                $existing_reg->program_name = $prog_name;
+            $existing_reg->schedule_id = $schedule_id;
+            $existing_reg->program_name = $prog_name;
+            if ($password_hash !== '') {
+                $existing_reg->password_hash = $password_hash;
             }
-            $existing_reg->password_hash = hash_internal_user_password($raw_password);
             if ($doc_ktp !== '') {
                 $existing_reg->doc_ktp = $doc_ktp;
             }
@@ -173,7 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'register') {
             $record->amel_no = $amel_no;
             $record->schedule_id = $schedule_id;
             $record->program_name = $prog_name;
-            $record->password_hash = hash_internal_user_password($raw_password);
+            $record->password_hash = $password_hash;
             $record->doc_ktp = $doc_ktp;
             $record->doc_ijazah = $doc_ijazah;
             $record->doc_pendukung = $doc_pendukung;
@@ -199,6 +232,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'register') {
         }
         header('Location: /amto/registrasi.php?q=' . urlencode($reg_no) . '&registered=1');
         exit;
+        }
+        }
     }
 }
 
@@ -245,7 +280,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_verify_reg && in_array($action
             $lastname = (!empty($parts[1])) ? $parts[1] : 'Peserta AMTO';
 
             if ($existing) {
-                $existing->password = $reg->password_hash;
+                if (trim((string)$reg->password_hash) !== '') {
+                    $existing->password = $reg->password_hash;
+                }
                 $existing->confirmed = 1;
                 $existing->deleted = 0;
                 $existing->suspended = 0;
@@ -351,19 +388,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_verify_reg && in_array($action
 $schedules = $DB->get_records('amto_schedules', null, 'start_date ASC');
 $raw_regs = $DB->get_records('amto_registrations', null, 'timemodified DESC, id DESC');
 
-// Deduplicate registrations per unique person (by email / username / NIK) so the same person is never counted twice
+// Keep one row per program registration. The same person may appear more than once.
 $all_regs = [];
-$seen_people = [];
 foreach ($raw_regs as $rr) {
     if (in_array(strtolower((string)$rr->status), ['void', 'voided'], true)) {
         continue;
-    }
-    $person_key = strtolower(trim((string)$rr->email)) ?: strtolower(trim((string)$rr->username));
-    if ($person_key !== '' && isset($seen_people[$person_key])) {
-        continue;
-    }
-    if ($person_key !== '') {
-        $seen_people[$person_key] = true;
     }
     $all_regs[$rr->id] = $rr;
 }
@@ -382,11 +411,46 @@ foreach ($all_regs as $r) {
     }
 }
 
+$filter_schedule = null;
+$program_regs = [];
+$program_total = 0;
+$program_pending = 0;
+$program_approved = 0;
+$program_rejected = 0;
+if ($filter_batch !== '') {
+    $filter_schedule = $DB->get_record_select(
+        'amto_schedules',
+        'batch_code = :code AND LOWER(status) NOT IN (\'void\', \'voided\')',
+        ['code' => $filter_batch]
+    );
+    foreach ($raw_regs as $rr) {
+        if (in_array(strtolower((string)$rr->status), ['void', 'voided'], true)) {
+            continue;
+        }
+        $same_program = $filter_schedule
+            ? ((int)$rr->schedule_id === (int)$filter_schedule->id)
+            : (stripos((string)$rr->program_name, $filter_batch) !== false);
+        if (!$same_program) {
+            continue;
+        }
+        $program_regs[] = $rr;
+        $program_total++;
+        $program_status = strtolower((string)$rr->status);
+        if ($program_status === 'pending') {
+            $program_pending++;
+        } else if ($program_status === 'approved') {
+            $program_approved++;
+        } else if ($program_status === 'rejected') {
+            $program_rejected++;
+        }
+    }
+}
+
 // Filter visible rows based on role
 $visible_regs = [];
 foreach ($all_regs as $r) {
     if ($role === 'admin') {
-        if ($filter_batch !== '' && stripos($r->program_name, $filter_batch) === false) {
+        if ($filter_batch !== '') {
             continue;
         }
         $visible_regs[] = $r;
@@ -404,12 +468,97 @@ foreach ($all_regs as $r) {
         }
     }
 }
+if ($role === 'admin' && $filter_batch !== '') {
+    $visible_regs = $program_regs;
+}
+
+$list_total = count($visible_regs);
+$list_pages = 1;
+$list_from = 0;
+$list_to = 0;
+if ($role === 'admin') {
+    if ($filter_program === '' && $filter_batch !== '') {
+        $filter_program = $filter_batch;
+    }
+    $program_schedule_id = 0;
+    if ($filter_program !== '') {
+        $program_schedule = $DB->get_record_select(
+            'amto_schedules',
+            'batch_code = :code AND LOWER(status) NOT IN (\'void\', \'voided\')',
+            ['code' => $filter_program]
+        );
+        $program_schedule_id = $program_schedule ? (int)$program_schedule->id : 0;
+    }
+    $filtered_regs = [];
+    foreach ($visible_regs as $r) {
+        if ($filter_status !== 'all' && strtolower((string)$r->status) !== $filter_status) {
+            continue;
+        }
+        if ($filter_program !== '') {
+            $same_program = $program_schedule_id > 0
+                ? ((int)$r->schedule_id === $program_schedule_id)
+                : (stripos((string)$r->program_name, $filter_program) !== false);
+            if (!$same_program) {
+                continue;
+            }
+        }
+        if ($check_query !== '') {
+            $haystack = strtolower(trim($r->fullname . ' ' . $r->username . ' ' . $r->registration_no . ' ' . $r->email));
+            if (strpos($haystack, strtolower($check_query)) === false) {
+                continue;
+            }
+        }
+        $filtered_regs[] = $r;
+    }
+    $list_total = count($filtered_regs);
+    $list_pages = max(1, (int)ceil($list_total / $list_per_page));
+    if ($list_page > $list_pages) {
+        $list_page = $list_pages;
+    }
+    $offset = ($list_page - 1) * $list_per_page;
+    $visible_regs = array_slice($filtered_regs, $offset, $list_per_page);
+    $list_from = $list_total > 0 ? $offset + 1 : 0;
+    $list_to = min($offset + count($visible_regs), $list_total);
+}
+
+$list_query = [];
+if ($filter_batch !== '') {
+    $list_query['batch'] = $filter_batch;
+}
+if ($filter_status !== 'all') {
+    $list_query['status'] = $filter_status;
+}
+if ($filter_program !== '') {
+    $list_query['program'] = $filter_program;
+}
+if ($check_query !== '') {
+    $list_query['q'] = $check_query;
+}
 
 echo $OUTPUT->header();
 echo amto_render_shared_styles();
 ?>
 
-<div class="tatc-wrap">
+<style>
+body#page-amto-registrasi #page.drawers .main-inner,
+body#page-amto-registrasi .header-maxwidth {
+    max-width: 1280px !important;
+}
+.tatc-wrap.tatc-wrap-registrasi {
+    max-width: 1280px;
+    width: 100%;
+}
+.tatc-wrap-registrasi .tatc-table {
+    min-width: 0;
+}
+@media (max-width: 1100px) {
+    .tatc-wrap-registrasi .tatc-table-wrap {
+        overflow-x: auto;
+    }
+}
+</style>
+
+<div class="tatc-wrap tatc-wrap-registrasi">
     <!-- HERO BANNER -->
     <div class="tatc-hero">
         <div>
@@ -464,6 +613,11 @@ echo amto_render_shared_styles();
 
     <?php if ($role === 'admin'): ?>
     <!-- KPI SUMMARY CARDS FOR ADMIN -->
+    <div style="margin:0 0 10px;">
+        <div style="font-size:12px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#64748b;">Ringkasan Umum</div>
+        <div style="font-size:15px; font-weight:800; color:#0f172a;">Semua Program</div>
+        <p style="margin:4px 0 0; font-size:13px; color:#64748b;">Angka di bagian ini mencakup seluruh pendaftar. Ini bukan jumlah pendaftar satu program.</p>
+    </div>
     <div class="tatc-stats-grid">
         <div class="tatc-stat-card">
             <div>
@@ -502,6 +656,46 @@ echo amto_render_shared_styles();
             </div>
         </div>
     </div>
+    <?php if ($filter_batch !== ''): ?>
+    <div class="tatc-panel" style="margin-bottom:1.25rem; border-color:#fecaca;">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:flex-start; margin-bottom:14px;">
+            <div>
+                <div style="font-size:12px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#b91c1c;">Khusus Program Ini</div>
+                <div style="font-size:16px; font-weight:800; color:#0f172a;">
+                    <?php echo s($filter_schedule ? ($filter_schedule->batch_code . ' · ' . $filter_schedule->program_name) : $filter_batch); ?>
+                </div>
+                <p style="margin:4px 0 0; font-size:13px; color:#64748b;">Angka dan daftar di bawah hanya untuk program ini.</p>
+            </div>
+            <a href="/amto/registrasi.php" class="tatc-btn-outline" style="padding:6px 12px; font-size:12px;">Lihat Semua Program</a>
+        </div>
+        <div class="tatc-stats-grid" style="margin-bottom:0;">
+            <div class="tatc-stat-card">
+                <div>
+                    <div class="tatc-stat-label">Pendaftar Program Ini</div>
+                    <div class="tatc-stat-value"><?php echo (int)$program_total; ?></div>
+                </div>
+            </div>
+            <div class="tatc-stat-card">
+                <div>
+                    <div class="tatc-stat-label">Menunggu Verifikasi</div>
+                    <div class="tatc-stat-value" style="color:#d97706;"><?php echo (int)$program_pending; ?></div>
+                </div>
+            </div>
+            <div class="tatc-stat-card">
+                <div>
+                    <div class="tatc-stat-label">Disetujui di Program Ini</div>
+                    <div class="tatc-stat-value" style="color:#15803d;"><?php echo (int)$program_approved; ?></div>
+                </div>
+            </div>
+            <div class="tatc-stat-card">
+                <div>
+                    <div class="tatc-stat-label">Perlu Revisi / Ditolak</div>
+                    <div class="tatc-stat-value" style="color:#b91c1c;"><?php echo (int)$program_rejected; ?></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
     <?php endif; ?>
 
     <!-- TABEL VERIFIKASI ADMIN ATAU STATUS REGISTRASI PESERTA -->
@@ -511,7 +705,9 @@ echo amto_render_shared_styles();
             <div>
                 <h2 class="tatc-panel-title">
                     <?php
-                    if ($role === 'admin') {
+                    if ($role === 'admin' && $filter_batch !== '') {
+                        echo 'Pendaftar Khusus Program Ini';
+                    } else if ($role === 'admin') {
                         echo 'Daftar Antrean Verifikasi & Peserta Terdaftar';
                     } else if ($role === 'student' && isloggedin() && !isguestuser()) {
                         echo 'Kartu Bukti Registrasi & Berkas Prasyarat Saya';
@@ -522,7 +718,9 @@ echo amto_render_shared_styles();
                 </h2>
                 <p class="tatc-panel-sub">
                     <?php
-                    if ($role === 'admin') {
+                    if ($role === 'admin' && $filter_batch !== '') {
+                        echo 'Daftar ini hanya menampilkan pendaftar program ' . s($filter_batch) . '. Ringkasan semua program tetap ada di bagian atas.';
+                    } else if ($role === 'admin') {
                         echo 'Klik tombol "Approve & Aktifkan LMS" setelah memeriksa dokumen untuk mengaktifkan akun Moodle & memasukkan peserta ke Cohort Batch.';
                     } else if ($role === 'student' && isloggedin() && !isguestuser()) {
                         echo 'Akun Anda telah terverifikasi dan aktif sebagai Peserta Pelatihan TATC – AMTO.';
@@ -546,9 +744,55 @@ echo amto_render_shared_styles();
             <?php endif; ?>
         </div>
 
+        <?php if ($role === 'admin'): ?>
+        <form method="get" action="/amto/registrasi.php" class="d-flex flex-wrap gap-2" style="margin-bottom:14px; align-items:end;">
+            <?php if ($filter_batch !== ''): ?>
+                <input type="hidden" name="batch" value="<?php echo s($filter_batch); ?>">
+            <?php endif; ?>
+            <div>
+                <label class="tatc-label" for="regFilterStatus">Status</label>
+                <select id="regFilterStatus" name="status" class="tatc-select" style="min-width:170px;">
+                    <option value="all" <?php echo $filter_status === 'all' ? 'selected' : ''; ?>>Semua status</option>
+                    <option value="pending" <?php echo $filter_status === 'pending' ? 'selected' : ''; ?>>Menunggu verifikasi</option>
+                    <option value="approved" <?php echo $filter_status === 'approved' ? 'selected' : ''; ?>>Disetujui</option>
+                    <option value="rejected" <?php echo $filter_status === 'rejected' ? 'selected' : ''; ?>>Perlu revisi / ditolak</option>
+                </select>
+            </div>
+            <div>
+                <label class="tatc-label" for="regFilterProgram">Program</label>
+                <select id="regFilterProgram" name="program" class="tatc-select" style="min-width:240px;">
+                    <option value="">Semua program</option>
+                    <?php foreach ($schedules as $sched_option): ?>
+                        <?php if (in_array(strtolower((string)$sched_option->status), ['void', 'voided'], true)) { continue; } ?>
+                        <option value="<?php echo s($sched_option->batch_code); ?>" <?php echo ($filter_program === $sched_option->batch_code) ? 'selected' : ''; ?>>
+                            <?php echo s($sched_option->batch_code . ' – ' . $sched_option->program_name); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div>
+                <label class="tatc-label" for="regFilterSearch">Pencarian</label>
+                <input id="regFilterSearch" type="text" name="q" class="tatc-input" style="min-width:220px;" placeholder="Nama, username, atau no. registrasi" value="<?php echo s($check_query); ?>">
+            </div>
+            <button type="submit" class="tatc-btn-red" style="padding:8px 14px;">Terapkan</button>
+            <a href="/amto/registrasi.php<?php echo $filter_batch !== '' ? '?batch=' . urlencode($filter_batch) : ''; ?>" class="tatc-btn-outline" style="padding:8px 14px;">Reset</a>
+        </form>
+        <?php if ($list_total > 0): ?>
+            <p style="margin:0 0 10px; font-size:12.5px; color:#64748b;">Menampilkan <?php echo (int)$list_from; ?>–<?php echo (int)$list_to; ?> dari <?php echo (int)$list_total; ?> pendaftar. Maksimal 10 baris per halaman.</p>
+        <?php endif; ?>
+        <?php endif; ?>
+
         <?php if (empty($visible_regs)): ?>
             <div class="text-center py-4">
-                <p class="text-muted mb-1" style="font-size:15px;">Belum ada data registrasi peserta yang ditampilkan.</p>
+                <p class="text-muted mb-1" style="font-size:15px;"><?php
+                    if ($role === 'admin' && ($filter_status !== 'all' || $filter_program !== '' || $check_query !== '')) {
+                        echo 'Tidak ada pendaftar yang cocok dengan filter ini.';
+                    } else if ($role === 'admin' && $filter_batch !== '') {
+                        echo 'Belum ada pendaftar untuk program ini.';
+                    } else {
+                        echo 'Belum ada data registrasi peserta yang ditampilkan.';
+                    }
+                ?></p>
             </div>
         <?php else: ?>
             <div class="tatc-table-wrap">
@@ -730,6 +974,23 @@ echo amto_render_shared_styles();
                     </tbody>
                 </table>
             </div>
+            <?php if ($role === 'admin' && $list_pages > 1): ?>
+                <?php
+                $prev_query = $list_query;
+                $prev_query['page'] = $list_page - 1;
+                $next_query = $list_query;
+                $next_query['page'] = $list_page + 1;
+                ?>
+                <div class="d-flex flex-wrap gap-2" style="margin-top:14px; align-items:center;">
+                    <?php if ($list_page > 1): ?>
+                        <a href="/amto/registrasi.php?<?php echo s(http_build_query($prev_query)); ?>" class="tatc-btn-outline" style="padding:7px 12px;">Sebelumnya</a>
+                    <?php endif; ?>
+                    <span style="font-size:12.5px; color:#64748b;">Halaman <?php echo (int)$list_page; ?> dari <?php echo (int)$list_pages; ?></span>
+                    <?php if ($list_page < $list_pages): ?>
+                        <a href="/amto/registrasi.php?<?php echo s(http_build_query($next_query)); ?>" class="tatc-btn-red" style="padding:7px 12px;">Berikutnya</a>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
         <?php endif; ?>
     </div>
     <?php endif; ?>

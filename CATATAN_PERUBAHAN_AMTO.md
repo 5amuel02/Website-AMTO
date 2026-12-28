@@ -89,19 +89,57 @@ Perubahan ini hanya tampilan. Alur, menu, dan hak akses tidak diubah oleh bagian
 - Hover tombol, panel, dan kartu kelas mengikuti bayangan dan garis tepi merah portal TATC.
 - Bentuk kartu kelas tetap seperti sebelumnya. Yang berubah hanya efek hover dan menu titik tiga.
 
+### 7. Pendaftaran dipisah per program
+
+Akun LMS dan pendaftaran program sekarang terpisah.
+
+- Satu peserta bisa punya beberapa baris pendaftaran, satu baris untuk satu program.
+- Pendaftaran baru wajib memilih program. Program yang sudah diajukan atau sudah disetujui tidak bisa diajukan ulang.
+- Satu program yang disetujui cukup untuk membuka akun LMS.
+- Program lain tetap menunggu verifikasi admin. Masuk LMS tidak berarti semua program sudah disetujui.
+- Password LMS boleh dikosongkan jika peserta sudah punya pendaftaran yang disetujui.
+- Form portal tetap tersedia setelah akun LMS aktif, supaya peserta bisa daftar program lain.
+- Tombol **Daftar Program Ini** di jadwal membuka form portal dengan program itu sudah terpilih.
+
+### 8. Akses kelas mengikuti program yang disetujui
+
+- Peserta hanya melihat kelas yang pendaftarannya sudah disetujui.
+- Membuka kelas yang belum disetujui menampilkan pesan bahwa kelas belum terbuka.
+- Membuka kelas tidak lagi mendaftarkan peserta secara otomatis.
+- Jumlah peserta di Program & Jadwal hanya menghitung pendaftaran yang disetujui.
+- Quiz dan tugas peserta juga dibatasi ke program yang sudah disetujui.
+- Peserta Moodle yang belum punya satu pun pendaftaran disetujui tidak bisa masuk lewat SSO.
+
+### 9. Daftar verifikasi admin
+
+- Ringkasan atas berlabel **Semua Program**. Jika dibuka dari tombol Pendaftar, ada bagian terpisah **Khusus Program Ini**.
+- Daftar menampilkan paling banyak 10 baris. Baris ke-11 dan seterusnya ada di halaman berikutnya.
+- Filter yang tersedia: status, program, dan pencarian nama, username, atau nomor registrasi.
+- Kotak daftar verifikasi dilebarkan sampai 1280px supaya kolom muat tanpa scroll samping di layar biasa.
+
+### 10. Status jadwal dan lebar tabel Program & Jadwal
+
+- Admin dan training manager bisa mengubah status batch menjadi Open Registration, Ongoing, atau Completed.
+- Perubahan status LMS ikut diselaraskan ke status batch di portal jika database portal tersedia.
+- Kotak tabel Program & Jadwal dilebarkan sampai 1200px supaya kolom muat tanpa scroll samping di layar biasa.
+
 ## Yang tidak berubah
 
-- Hak login dan alur SSO.
 - Menu peserta dan instruktur.
-- Cara membuka kelas: kartu kelas dan tabel jadwal tetap masuk ke halaman silabus kelas yang sama.
+- Cara membuka kelas yang sudah disetujui: kartu kelas dan tabel jadwal tetap masuk ke halaman silabus kelas yang sama.
 - Penghapusan kelas dari halaman jadwal tetap memakai status void seperti sebelumnya.
+- Admin, instruktur, dan peran staf lain tetap bisa masuk LMS seperti sebelumnya.
 
 ## File utama
 
-- `public/amto/lib.php` — kolom baru, aturan deadline, dan gaya bersama
-- `public/amto/repository.php` — kartu kelas, hapus kelas, tugas, quiz, video
-- `public/amto/ujian_logbook.php` — deadline quiz, tugas terlambat, status Terlambat
+- `public/amto/lib.php` — kolom baru, aturan deadline, akses kelas yang disetujui, dan gaya bersama
+- `public/amto/registrasi.php` — pendaftaran per program, filter, pagination, dan lebar daftar verifikasi
+- `public/amto/jadwal.php` — hitungan peserta yang disetujui, ubah status batch, dan lebar tabel
+- `public/amto/repository.php` — kartu kelas, hapus kelas, tugas, quiz, video, dan batas kelas peserta
+- `public/amto/ujian_logbook.php` — deadline quiz, tugas terlambat, status Terlambat, dan batas program peserta
 - `public/amto/download.php` — pemutaran video per bagian
+- `tatcwebreact/src/pages/portal/ParticipantRegistration.jsx` — form daftar program lain
+- `tatcwebreact/backend/app/api/[...path]/route.js` — simpan pendaftaran per program
 - `public/lib/classes/navigation/output/primary.php` — menu admin
 - `public/theme/boost/templates/navbar.mustache` — logo dan tombol portal
 - `public/amto/theme/tatc-boost.scss` — gaya navbar yang harus diterapkan ke database tema
