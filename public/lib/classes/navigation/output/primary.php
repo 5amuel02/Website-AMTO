@@ -298,20 +298,38 @@ class primary implements renderable, templatable {
                 . "-Antrean Practical Logbook Hangar Peserta|/amto/ujian_logbook.php?tab=logbook\n"
                 . "-Daftar E-Sertifikat Kompetensi AMTO|/amto/sertifikat.php";
         } else {
-            $custommenuitems = $CFG->custommenuitems ?? '';
-            if (stripos($custommenuitems, '/amto/ujian_logbook.php') === false) {
-                $custommenuitems = trim($custommenuitems) . "\nUjian, Logbook & Sertifikat|/amto/ujian_logbook.php\n"
-                    . "-Manajemen Ujian & CBT (CASR 147)|/amto/ujian_logbook.php?tab=ujian\n"
-                    . "-Verifikasi Practical Logbook Hangar|/amto/ujian_logbook.php?tab=logbook\n"
-                    . "-Rekap Nilai Assessment Peserta|/amto/ujian_logbook.php?tab=hasil\n"
-                    . "-Penerbitan E-Sertifikat AMTO (147D-19)|/amto/sertifikat.php";
-            }
-            if (stripos($custommenuitems, '/amto/audit_log.php') === false) {
-                $custommenuitems = trim($custommenuitems) . "\nSecurity & Audit Trail|/amto/audit_log.php\n"
-                    . "-Matriks 8 Role RBAC & 15 Security UAT|/amto/audit_log.php\n"
-                    . "-Immutable Audit Log (LOG-01..09)|/amto/audit_log.php\n"
-                    . "-Diagnostik Database Terproteksi|/amto/test_db_view.php";
-            }
+            // Admin menu is defined here so Kelas stays a top-level tab and More only
+            // receives the security items, even if the stored custom menu is edited.
+            $custommenuitems = "Registrasi & Peserta|/amto/registrasi.php\n"
+                . "-Verifikasi & Pendaftaran Peserta (AMTO)|/amto/registrasi.php\n"
+                . "-Input Akun User Baru (Moodle)|/user/editadvanced.php?id=-1\n"
+                . "-Daftar Seluruh Akun User|/admin/user.php\n"
+                . "-Kelompok / Angkatan (Cohort)|/cohort/index.php\n"
+                . "Program & Jadwal|/amto/jadwal.php\n"
+                . "-Kelola Jadwal & Batch Pelatihan (AMTO)|/amto/jadwal.php\n"
+                . "-Kalender Pelatihan Bulanan|/calendar/view.php?view=month\n"
+                . "-Kelola Program & Kategori Kelas|/course/management.php\n"
+                . "-Struktur Kategori Kelas (CASR 147)|/course/index.php\n"
+                . "-Content Bank & Bahan Ajar|/contentbank/index.php\n"
+                . "Kelas|/amto/repository.php\n"
+                . "Ujian & Sertifikat|/amto/ujian_logbook.php\n"
+                . "-Manajemen Ujian & CBT (CASR 147)|/amto/ujian_logbook.php?tab=ujian\n"
+                . "-Bank Soal (Question Bank)|/question/edit.php?courseid=1\n"
+                . "-Verifikasi Practical Logbook Hangar|/amto/ujian_logbook.php?tab=logbook\n"
+                . "-Kerangka Kompetensi AMTO|/admin/tool/lp/competencyframeworks.php?pagecontextid=1\n"
+                . "-Rencana Pembelajaran (Learning Plans)|/admin/tool/lp/learningplans.php?pagecontextid=1\n"
+                . "-Rekap Nilai Assessment Peserta|/amto/ujian_logbook.php?tab=hasil\n"
+                . "-Penerbitan E-Sertifikat AMTO (147D-19)|/amto/sertifikat.php\n"
+                . "-Kelola Sertifikat & Badge|/badges/index.php?type=1\n"
+                . "-Terbitkan Sertifikat Baru|/badges/newbadge.php?type=1\n"
+                . "-Audit Trail & Log Aktivitas (QA)|/report/log/index.php\n"
+                . "Sistem & Keamanan|/admin/search.php\n"
+                . "-Pengaturan Sistem (Site Admin)|/admin/search.php\n"
+                . "-Manajemen Role & RBAC|/admin/roles/manage.php\n"
+                . "Security & Audit Trail|/amto/audit_log.php\n"
+                . "-Matriks 8 Role RBAC & 15 Security UAT|/amto/audit_log.php\n"
+                . "-Immutable Audit Log (LOG-01..09)|/amto/audit_log.php\n"
+                . "-Diagnostik Database Terproteksi|/amto/test_db_view.php";
         }
 
         if (empty($custommenuitems)) {
@@ -327,7 +345,14 @@ class primary implements renderable, templatable {
         $custommenunodes = custom_menu::convert_text_to_menu_nodes($custommenuitems, $currentlang);
         $nodes = [];
         foreach ($custommenunodes as $node) {
-            $nodes[] = $node->export_for_template($output);
+            $exported = $node->export_for_template($output);
+            if ($role !== 'student' && $role !== 'instructor') {
+                $url = (string) ($exported->url ?? '');
+                if (str_contains($url, '/admin/search.php') || str_contains($url, '/amto/audit_log.php')) {
+                    $exported->forceintomoremenu = true;
+                }
+            }
+            $nodes[] = $exported;
         }
 
         return $nodes;

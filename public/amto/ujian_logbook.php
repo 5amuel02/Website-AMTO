@@ -156,6 +156,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $exam_id = required_param('exam_id', PARAM_INT);
         $exam = $DB->get_record('amto_exams', ['id' => $exam_id]);
         if ($exam) {
+            if (amto_late_work_blocked($exam, true)) {
+                header('Location: /amto/ujian_logbook.php?tab=ujian&msg=' . urlencode("Waktu Quiz / Ujian {$exam->exam_code} sudah habis. Quiz ini tidak bisa dikerjakan lagi."));
+                exit;
+            }
+            $exam_is_late = amto_exam_is_past($exam) ? 1 : 0;
             $custom_questions = $DB->get_records('amto_exam_questions', ['exam_id' => $exam_id], 'sort_order ASC, id ASC');
             $earned_points = 0;
             $total_points = 0;
@@ -243,14 +248,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $res->score         = $score;
             $res->passing_grade = (int)$exam->passing_grade;
             $res->status        = $status;
-            $res->notes         = $notes_txt;
+            $res->is_late       = $exam_is_late;
+            $res->notes         = $exam_is_late ? ('Terlambat. ' . $notes_txt) : $notes_txt;
             $res->answers_json  = json_encode($answers_detail, JSON_UNESCAPED_UNICODE);
             $res->assessed_by   = $exam->assessor_name . ($has_essay ? ' (Essay & Auto-Graded)' : ' (Auto-Graded CBT Engine)');
             $res->timecreated   = time();
             $new_id = $DB->insert_record('amto_exam_results', $res);
 
             amto_log_audit_event('CBT_EXAM_SUBMITTED', 'amto_exam_results', (int)$new_id, "exam={$exam->exam_code}, score={$score}, status={$status}", "Participant {$USER->username} completed quiz {$exam->title}");
-            header('Location: /amto/ujian_logbook.php?tab=hasil&msg=' . urlencode("Quiz / Ujian {$exam->exam_code} berhasil dikirim! Nilai Anda: {$score}/100 ({$status})."));
+            $late_msg = $exam_is_late ? ' Status: Terlambat.' : '';
+            header('Location: /amto/ujian_logbook.php?tab=hasil&msg=' . urlencode("Quiz / Ujian {$exam->exam_code} berhasil dikirim! Nilai Anda: {$score}/100 ({$status}).{$late_msg}"));
             exit;
         }
     }
@@ -298,6 +305,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $a->description     = $description;
             $a->attachment_path = $att_path;
             $a->deadline_at     = str_replace('T', ' ', $deadline_at);
+            $a->allow_late      = amto_read_allow_late();
             $a->passing_grade   = $passing_grade;
             $a->created_by      = fullname($USER);
             $a->status          = 'Active';
@@ -320,6 +328,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $a->description   = trim(optional_param('description', (string)$a->description, PARAM_TEXT));
             $raw_dl           = trim(optional_param('deadline_at', $a->deadline_at, PARAM_TEXT));
             $a->deadline_at   = str_replace('T', ' ', $raw_dl);
+            $a->allow_late    = amto_read_allow_late();
             $a->passing_grade = max(50, min(100, optional_param('passing_grade', (int)$a->passing_grade, PARAM_INT)));
             $att_path = amto_save_media_upload('assign_file', 'assign_' . $assign_id, ['pdf', 'ppt', 'pptx', 'doc', 'docx', 'zip', 'png', 'jpg', 'jpeg', 'webp']);
             if ($att_path !== '') {
@@ -350,9 +359,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $answer_text = trim(optional_param('answer_text', '', PARAM_TEXT));
         $asg = $DB->get_record('amto_assignments', ['id' => $assign_id]);
         if ($asg) {
+            if (amto_late_work_blocked($asg)) {
+                header('Location: /amto/ujian_logbook.php?tab=assignment&msg=' . urlencode("Waktu tugas \"{$asg->title}\" sudah habis. Tugas ini tidak bisa dikumpulkan lagi."));
+                exit;
+            }
             $file_path = amto_save_media_upload('submission_file', 'sub_' . $assign_id . '_' . $USER->username, ['pdf', 'ppt', 'pptx', 'doc', 'docx', 'zip', 'png', 'jpg', 'jpeg', 'webp']);
-            $dl_ts = strtotime($asg->deadline_at);
-            $is_late = ($dl_ts && time() > $dl_ts) ? 1 : 0;
+            $is_late = amto_assignment_is_past($asg) ? 1 : 0;
 
             $existing_sub = $DB->get_record('amto_assignment_submissions', ['assignment_id' => $assign_id, 'userid' => $USER->id]);
             if ($existing_sub) {
@@ -361,6 +373,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $existing_sub->file_path = $file_path;
                 }
                 $existing_sub->is_late      = $is_late;
+                if ($existing_sub->score === null) {
+                    $existing_sub->status = $is_late ? 'Submitted (Terlambat)' : 'Submitted (Tepat Waktu)';
+                }
                 $existing_sub->timemodified = time();
                 $DB->update_record('amto_assignment_submissions', $existing_sub);
             } else {
@@ -475,7 +490,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $e->exam_type     = trim(optional_param('exam_type', 'Quiz Pilihan Ganda (Multiple Choice)', PARAM_TEXT));
         $e->passing_grade = max(50, min(100, optional_param('passing_grade', 75, PARAM_INT)));
         $e->duration_mins = max(15, optional_param('duration_mins', 60, PARAM_INT));
-        $e->exam_date     = trim(optional_param('exam_date', date('Y-m-d'), PARAM_TEXT));
+        $e->exam_date     = amto_normalize_exam_deadline(trim(optional_param('exam_date', date('Y-m-d\T23:59', strtotime('+7 days')), PARAM_TEXT)));
+        $e->allow_late    = amto_read_allow_late();
         $e->assessor_name = trim(optional_param('assessor_name', fullname($USER), PARAM_TEXT));
         $e->status        = 'Active';
         $e->timecreated   = time();
@@ -502,7 +518,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $e->exam_type     = trim(optional_param('exam_type', $e->exam_type, PARAM_TEXT));
             $e->passing_grade = max(50, min(100, optional_param('passing_grade', (int)$e->passing_grade, PARAM_INT)));
             $e->duration_mins = max(15, optional_param('duration_mins', (int)$e->duration_mins, PARAM_INT));
-            $e->exam_date     = trim(optional_param('exam_date', $e->exam_date, PARAM_TEXT));
+            $e->exam_date     = amto_normalize_exam_deadline(trim(optional_param('exam_date', $e->exam_date, PARAM_TEXT)));
+            $e->allow_late    = amto_read_allow_late();
             $e->assessor_name = trim(optional_param('assessor_name', $e->assessor_name, PARAM_TEXT));
             $DB->update_record('amto_exams', $e);
             amto_log_audit_event('EXAM_UPDATE', 'amto_exams', (int)$exam_id, "exam_code={$e->exam_code}", "Updated exam {$e->title}");
@@ -877,13 +894,26 @@ echo amto_render_shared_styles();
     <?php if ($selected_cbt_exam): ?>
     <?php
     $cbt_questions = $DB->get_records('amto_exam_questions', ['exam_id' => $selected_cbt_exam->id], 'sort_order ASC, id ASC');
+    $exam_blocked = amto_late_work_blocked($selected_cbt_exam, true);
+    $exam_past = amto_exam_is_past($selected_cbt_exam);
     ?>
+    <?php if ($exam_blocked): ?>
+    <div class="tatc-panel" style="border: 2px solid #dc2626; background: #fff7f7;">
+        <div class="tatc-panel-header">
+            <div>
+                <h2 class="tatc-panel-title"><?php echo s($selected_cbt_exam->title); ?></h2>
+                <p class="tatc-panel-sub">Waktu quiz sudah habis pada <?php echo s(amto_exam_close_label($selected_cbt_exam)); ?> WIB. Quiz ini tidak bisa dikerjakan lagi.</p>
+            </div>
+            <a href="/amto/ujian_logbook.php?tab=ujian" class="tatc-btn-outline">Kembali</a>
+        </div>
+    </div>
+    <?php else: ?>
     <div class="tatc-panel" style="border: 2px solid #dc2626; background: #fffcfc;">
         <div class="tatc-panel-header">
             <div>
                 <span class="tatc-badge tatc-badge-rejected" style="margin-bottom:6px;">LEMBAR QUIZ / UJIAN AKTIF &bull; <?php echo s($selected_cbt_exam->exam_code); ?></span>
                 <h2 class="tatc-panel-title"><?php echo s($selected_cbt_exam->title); ?></h2>
-                <p class="tatc-panel-sub">Format: <?php echo s($selected_cbt_exam->exam_type); ?> &bull; Durasi: <?php echo (int)$selected_cbt_exam->duration_mins; ?> Menit &bull; Passing Grade: <?php echo (int)$selected_cbt_exam->passing_grade; ?>/100</p>
+                <p class="tatc-panel-sub">Format: <?php echo s($selected_cbt_exam->exam_type); ?> &bull; Durasi: <?php echo (int)$selected_cbt_exam->duration_mins; ?> Menit &bull; Passing Grade: <?php echo (int)$selected_cbt_exam->passing_grade; ?>/100 &bull; Batas: <?php echo s(amto_exam_close_label($selected_cbt_exam)); ?> WIB<?php echo $exam_past ? ' &bull; Pengerjaan terlambat' : ''; ?></p>
             </div>
             <a href="/amto/ujian_logbook.php?tab=ujian" class="tatc-btn-outline">Batal / Tutup Lembar Ujian</a>
         </div>
@@ -968,6 +998,7 @@ echo amto_render_shared_styles();
         </form>
     </div>
     <?php endif; ?>
+    <?php endif; ?>
 
     <!-- TAB 1: DAFTAR QUIZ & UJIAN AKTIF -->
     <?php if ($active_tab === 'ujian'): ?>
@@ -1021,7 +1052,8 @@ echo amto_render_shared_styles();
                             <div style="font-size:12px; color:#0369a1; font-weight:700;"><?php echo $q_count; ?> Butir Soal &bull; <?php echo (int)$ex->duration_mins; ?> Menit</div>
                         </td>
                         <td>
-                            <div style="font-weight:600; font-size:12.5px;"><?php echo s($ex->exam_date); ?></div>
+                            <div style="font-weight:600; font-size:12.5px;"><?php echo s(amto_exam_close_label($ex)); ?> WIB</div>
+                            <div style="font-size:12px; color:#64748b;"><?php echo amto_late_work_allowed($ex) ? 'Boleh dikerjakan terlambat' : 'Ditutup setelah waktu habis'; ?></div>
                             <div style="font-size:12px; color:#64748b;"><?php echo s($ex->assessor_name); ?></div>
                         </td>
                         <td>
@@ -1046,9 +1078,13 @@ echo amto_render_shared_styles();
                                     </form>
                                 </div>
                             <?php elseif ($is_student): ?>
-                                <a href="/amto/ujian_logbook.php?tab=ujian&amp;take_exam=<?php echo (int)$ex->id; ?>" class="tatc-btn-red" style="padding:6px 12px; font-size:12px;">
-                                    Kerjakan Quiz / Ujian
-                                </a>
+                                <?php if (amto_late_work_blocked($ex, true)): ?>
+                                    <span class="tatc-badge tatc-badge-rejected">Waktu habis, quiz tidak bisa dikerjakan</span>
+                                <?php else: ?>
+                                    <a href="/amto/ujian_logbook.php?tab=ujian&amp;take_exam=<?php echo (int)$ex->id; ?>" class="tatc-btn-red" style="padding:6px 12px; font-size:12px;">
+                                        <?php echo amto_exam_is_past($ex) ? 'Kerjakan Quiz (Terlambat)' : 'Kerjakan Quiz / Ujian'; ?>
+                                    </a>
+                                <?php endif; ?>
                             <?php else: ?>
                                 <a href="/amto/ujian_logbook.php?tab=hasil" class="tatc-btn-outline" style="padding:6px 10px; font-size:12px;">
                                     Lihat Nilai
@@ -1109,8 +1145,8 @@ echo amto_render_shared_styles();
                     </select>
                 </div>
                 <div>
-                    <label class="tatc-label">Tanggal Ujian</label>
-                    <input type="date" name="exam_date" class="tatc-input" value="<?php echo s($editing_exam->exam_date); ?>">
+                    <label class="tatc-label">Deadline Quiz (Tanggal &amp; Jam) *</label>
+                    <input type="datetime-local" name="exam_date" class="tatc-input" value="<?php echo s(amto_exam_deadline_input((string)$editing_exam->exam_date)); ?>" required>
                 </div>
                 <div>
                     <label class="tatc-label">Durasi (Menit) &amp; Passing Grade</label>
@@ -1119,6 +1155,7 @@ echo amto_render_shared_styles();
                         <input type="number" name="passing_grade" class="tatc-input" value="<?php echo (int)$editing_exam->passing_grade; ?>" min="50" max="100">
                     </div>
                 </div>
+                <?php echo amto_render_allow_late_field((int)($editing_exam->allow_late ?? 1)); ?>
             </div>
             <div class="mt-3 d-flex justify-content-end gap-2">
                 <a href="/amto/ujian_logbook.php?tab=ujian" class="tatc-btn-outline">Batal</a>
@@ -1173,8 +1210,8 @@ echo amto_render_shared_styles();
                     </select>
                 </div>
                 <div>
-                    <label class="tatc-label">Tanggal Pelaksanaan</label>
-                    <input type="date" name="exam_date" class="tatc-input" value="<?php echo date('Y-m-d', strtotime('+7 days')); ?>">
+                    <label class="tatc-label">Deadline Quiz (Tanggal &amp; Jam) *</label>
+                    <input type="datetime-local" name="exam_date" class="tatc-input" value="<?php echo date('Y-m-d\T23:59', strtotime('+7 days')); ?>" required>
                 </div>
                 <div>
                     <label class="tatc-label">Durasi (Menit) &amp; Passing Grade</label>
@@ -1183,6 +1220,7 @@ echo amto_render_shared_styles();
                         <input type="number" name="passing_grade" class="tatc-input" value="75" min="50" max="100">
                     </div>
                 </div>
+                <?php echo amto_render_allow_late_field(); ?>
             </div>
             <div class="mt-3">
                 <button type="submit" class="tatc-btn-red">Buat Quiz &amp; Lanjut Tambah Soal / Gambar &rarr;</button>
@@ -1284,6 +1322,7 @@ echo amto_render_shared_styles();
     $my_sub = $DB->get_record('amto_assignment_submissions', ['assignment_id' => $submitting_assign->id, 'userid' => $USER->id]);
     $dl_ts = strtotime($submitting_assign->deadline_at);
     $is_expired = ($dl_ts && time() > $dl_ts);
+    $assign_blocked = amto_late_work_blocked($submitting_assign);
     ?>
     <div class="tatc-panel" style="border: 2px solid #6d28d9; background: #faf5ff;">
         <div class="tatc-panel-header">
@@ -1291,7 +1330,7 @@ echo amto_render_shared_styles();
                 <span class="tatc-badge tatc-badge-ongoing" style="background:#ede9fe; color:#6d28d9; margin-bottom:6px;">LEMBAR PENGUMPULAN ASSIGNMENT &bull; <?php echo s($submitting_assign->chapter_no); ?></span>
                 <h2 class="tatc-panel-title"><?php echo s($submitting_assign->title); ?></h2>
                 <p class="tatc-panel-sub">
-                    Batas Waktu (Deadline): <strong style="color:<?php echo $is_expired ? '#b91c1c' : '#15803d'; ?>;"><?php echo s($submitting_assign->deadline_at); ?> WIB <?php echo $is_expired ? '(Sudah Melewati Deadline)' : '(Masih Dibuka)'; ?></strong>
+                    Batas Waktu (Deadline): <strong style="color:<?php echo $is_expired ? '#b91c1c' : '#15803d'; ?>;"><?php echo s($submitting_assign->deadline_at); ?> WIB <?php echo $is_expired ? ($assign_blocked ? '(Waktu habis, tugas ditutup)' : '(Terlambat, masih bisa dikumpulkan)') : '(Masih Dibuka)'; ?></strong>
                 </p>
             </div>
             <a href="/amto/ujian_logbook.php?tab=assignment" class="tatc-btn-outline">Tutup</a>
@@ -1311,6 +1350,11 @@ echo amto_render_shared_styles();
             </div>
         <?php endif; ?>
 
+        <?php if ($assign_blocked): ?>
+            <div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:10px; padding:12px 16px; font-size:13.5px; color:#9f1239;">
+                Waktu pengumpulan sudah habis. Tugas ini tidak bisa dikerjakan atau dikumpulkan lagi.
+            </div>
+        <?php else: ?>
         <form method="post" action="/amto/ujian_logbook.php?tab=assignment" enctype="multipart/form-data">
             <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
             <input type="hidden" name="action" value="submit_assignment">
@@ -1326,9 +1370,10 @@ echo amto_render_shared_styles();
             </div>
             <div class="d-flex justify-content-end gap-2">
                 <a href="/amto/ujian_logbook.php?tab=assignment" class="tatc-btn-outline">Batal</a>
-                <button type="submit" class="tatc-btn-red" style="background:#6d28d9;">Kirim &amp; Kumpulkan Tugas</button>
+                <button type="submit" class="tatc-btn-red" style="background:#6d28d9;"><?php echo $is_expired ? 'Kirim &amp; Kumpulkan Terlambat' : 'Kirim &amp; Kumpulkan Tugas'; ?></button>
             </div>
         </form>
+        <?php endif; ?>
     </div>
     <?php endif; ?>
 
@@ -1393,8 +1438,11 @@ echo amto_render_shared_styles();
                                 <?php echo s($asg->deadline_at); ?> WIB
                             </div>
                             <span class="tatc-badge <?php echo $is_expired ? 'tatc-badge-rejected' : 'tatc-badge-approved'; ?>" style="margin-top:4px;">
-                                <?php echo $is_expired ? 'Melewati Deadline' : 'Masih Dibuka'; ?>
+                                <?php echo $is_expired ? (amto_late_work_allowed($asg) ? 'Terlambat, masih dibuka' : 'Ditutup') : 'Masih Dibuka'; ?>
                             </span>
+                            <div style="font-size:11.5px; color:#64748b; margin-top:4px;">
+                                <?php echo amto_late_work_allowed($asg) ? 'Boleh dikumpulkan terlambat' : 'Tidak bisa dikumpulkan setelah deadline'; ?>
+                            </div>
                         </td>
                         <td>
                             <?php if ($is_student): ?>
@@ -1429,9 +1477,13 @@ echo amto_render_shared_styles();
                                     </form>
                                 </div>
                             <?php else: ?>
-                                <a href="/amto/ujian_logbook.php?tab=assignment&amp;submit_assign=<?php echo (int)$asg->id; ?>" class="tatc-btn-red" style="padding:6px 12px; font-size:12px; background:#6d28d9;">
-                                    <?php echo $my_sub ? 'Perbarui Pengumpulan' : 'Kumpulkan Tugas'; ?>
-                                </a>
+                                <?php if (amto_late_work_blocked($asg)): ?>
+                                    <span class="tatc-badge tatc-badge-rejected">Waktu habis, tugas tidak bisa dikumpulkan</span>
+                                <?php else: ?>
+                                    <a href="/amto/ujian_logbook.php?tab=assignment&amp;submit_assign=<?php echo (int)$asg->id; ?>" class="tatc-btn-red" style="padding:6px 12px; font-size:12px; background:#6d28d9;">
+                                        <?php echo $is_expired ? 'Kumpulkan Terlambat' : ($my_sub ? 'Perbarui Pengumpulan' : 'Kumpulkan Tugas'); ?>
+                                    </a>
+                                <?php endif; ?>
                             <?php endif; ?>
                         </td>
                     </tr>
@@ -1486,6 +1538,7 @@ echo amto_render_shared_styles();
                     <label class="tatc-label">Passing Grade</label>
                     <input type="number" name="passing_grade" class="tatc-input" value="<?php echo (int)$editing_assign->passing_grade; ?>" min="50" max="100">
                 </div>
+                <?php echo amto_render_allow_late_field((int)($editing_assign->allow_late ?? 1)); ?>
             </div>
             <div class="mb-3">
                 <label class="tatc-label">Instruksi / Deskripsi Penugasan *</label>
@@ -1542,6 +1595,7 @@ echo amto_render_shared_styles();
                     <label class="tatc-label">Passing Grade Assignment</label>
                     <input type="number" name="passing_grade" class="tatc-input" value="75" min="50" max="100">
                 </div>
+                <?php echo amto_render_allow_late_field(); ?>
             </div>
             <div class="mb-3">
                 <label class="tatc-label">Instruksi / Deskripsi Penugasan *</label>
@@ -1752,6 +1806,9 @@ echo amto_render_shared_styles();
                             <span class="tatc-badge <?php echo ($er->score >= $er->passing_grade) ? 'tatc-badge-approved' : 'tatc-badge-rejected'; ?>">
                                 <?php echo s($er->status); ?>
                             </span>
+                            <?php if (!empty($er->is_late)): ?>
+                                <div style="margin-top:4px;"><span class="tatc-badge tatc-badge-rejected">Terlambat</span></div>
+                            <?php endif; ?>
                         </td>
                         <td>
                             <div style="font-weight:600; font-size:12px;"><?php echo s($er->assessed_by); ?></div>

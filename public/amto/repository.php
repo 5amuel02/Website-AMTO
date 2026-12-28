@@ -22,6 +22,7 @@ $PAGE->set_heading('Kelas & Silabus Materi Pelatihan');
 $role = amto_current_role();
 $rbac_role = amto_current_rbac_role();
 $can_manage = in_array($rbac_role, ['admin', 'trainingmanager', 'instructor', 'assessor'], true);
+$can_delete_class = in_array($rbac_role, ['admin', 'trainingmanager'], true);
 $can_take_attendance = in_array($rbac_role, ['instructor', 'trainingmanager', 'admin'], true);
 
 $action = optional_param('action', '', PARAM_ALPHANUMEXT);
@@ -33,10 +34,13 @@ $notice_type = 'success';
 
 // Helper to handle secure repository file upload with MIME validation & SHA-256 Checksum (DP-06, DP-09, APP-06)
 function amto_save_repo_file(string $modcode): array {
-    if (empty($_FILES['repo_file']['name']) || $_FILES['repo_file']['error'] !== UPLOAD_ERR_OK) {
-        return ['path' => '', 'size' => '', 'hash' => ''];
+    if (empty($_FILES['repo_file']['name'])) {
+        return ['path' => '', 'size' => '', 'hash' => '', 'error' => ''];
     }
-    $allowed_ext = ['pdf', 'ppt', 'pptx', 'doc', 'docx', 'mp4', 'zip', 'png', 'jpg', 'jpeg'];
+    if ($_FILES['repo_file']['error'] !== UPLOAD_ERR_OK) {
+        return ['path' => '', 'size' => '', 'hash' => '', 'error' => 'File gagal diunggah (pastikan ukuran video tidak melebihi 2 GB).'];
+    }
+    $allowed_ext = ['pdf', 'ppt', 'pptx', 'doc', 'docx', 'mp4', 'webm', 'mov', 'm4v', 'ogg', 'ogv', 'zip', 'png', 'jpg', 'jpeg'];
     $allowed_mimes = [
         'application/pdf',
         'application/vnd.ms-powerpoint',
@@ -44,6 +48,11 @@ function amto_save_repo_file(string $modcode): array {
         'application/msword',
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'video/mp4',
+        'application/mp4',
+        'video/webm',
+        'video/ogg',
+        'video/quicktime',
+        'video/x-m4v',
         'application/zip',
         'application/x-zip-compressed',
         'image/png',
@@ -52,15 +61,18 @@ function amto_save_repo_file(string $modcode): array {
     $orig_name = basename((string)$_FILES['repo_file']['name']);
     $ext = strtolower(pathinfo($orig_name, PATHINFO_EXTENSION));
     if (!in_array($ext, $allowed_ext, true)) {
-        return ['path' => '', 'size' => '', 'hash' => ''];
+        return ['path' => '', 'size' => '', 'hash' => '', 'error' => 'Format file tidak didukung. Gunakan PDF, PPT, DOC, Gambar, atau Video (MP4/WebM/MOV/M4V/OGG).'];
     }
     $bytes = (int)$_FILES['repo_file']['size'];
-    if ($bytes <= 0 || $bytes > 25 * 1024 * 1024) {
-        return ['path' => '', 'size' => '', 'hash' => ''];
+    $is_vid_ext = in_array($ext, ['mp4', 'webm', 'mov', 'm4v', 'ogg', 'ogv'], true);
+    $max_bytes = $is_vid_ext ? (2 * 1024 * 1024 * 1024) : (50 * 1024 * 1024);
+    if ($bytes <= 0 || $bytes > $max_bytes) {
+        $limit_lbl = $is_vid_ext ? '2 GB' : '50 MB';
+        return ['path' => '', 'size' => '', 'hash' => '', 'error' => 'Ukuran file melebihi batas maksimal (' . $limit_lbl . ').'];
     }
     $tmp_path = $_FILES['repo_file']['tmp_name'];
     if (!is_uploaded_file($tmp_path)) {
-        return ['path' => '', 'size' => '', 'hash' => ''];
+        return ['path' => '', 'size' => '', 'hash' => '', 'error' => 'Upload file tidak valid.'];
     }
     if (function_exists('finfo_open')) {
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
@@ -69,7 +81,7 @@ function amto_save_repo_file(string $modcode): array {
             finfo_close($finfo);
         }
         if (!in_array($real_mime, $allowed_mimes, true)) {
-            return ['path' => '', 'size' => '', 'hash' => ''];
+            return ['path' => '', 'size' => '', 'hash' => '', 'error' => 'Tipe MIME file (' . s($real_mime) . ') ditolak oleh validasi keamanan (DP-06).'];
         }
     }
     $upload_dir = __DIR__ . '/repository_files';
@@ -81,11 +93,61 @@ function amto_save_repo_file(string $modcode): array {
     $dest = $upload_dir . '/' . $safe_name;
     if (move_uploaded_file($tmp_path, $dest)) {
         $size_kb = round($bytes / 1024, 1);
-        $size_str = $size_kb >= 1024 ? round($size_kb / 1024, 2) . ' MB' : $size_kb . ' KB';
+        if ($bytes >= 1024 * 1024 * 1024) {
+            $size_str = round($bytes / (1024 * 1024 * 1024), 2) . ' GB';
+        } else if ($size_kb >= 1024) {
+            $size_str = round($size_kb / 1024, 2) . ' MB';
+        } else {
+            $size_str = $size_kb . ' KB';
+        }
         $sha256 = hash_file('sha256', $dest) ?: '';
-        return ['path' => '/amto/repository_files/' . $safe_name, 'size' => $size_str, 'hash' => $sha256];
+        return ['path' => '/amto/repository_files/' . $safe_name, 'size' => $size_str, 'hash' => $sha256, 'error' => ''];
     }
-    return ['path' => '', 'size' => '', 'hash' => ''];
+    return ['path' => '', 'size' => '', 'hash' => '', 'error' => 'Gagal menyimpan file ke direktori server.'];
+}
+
+function amto_is_video_file(string $path): bool {
+    if ($path === '') {
+        return false;
+    }
+    $ext = strtolower(pathinfo(parse_url($path, PHP_URL_PATH) ?: $path, PATHINFO_EXTENSION));
+    return in_array($ext, ['mp4', 'webm', 'mov', 'm4v', 'ogg', 'ogv'], true);
+}
+
+function amto_sanitize_video_url(string $raw): string {
+    $url = trim($raw);
+    if ($url === '') {
+        return '';
+    }
+    if (!preg_match('#^https?://#i', $url)) {
+        return '';
+    }
+    $validated = filter_var($url, FILTER_VALIDATE_URL);
+    return $validated ? $validated : '';
+}
+
+function amto_parse_video_embed(string $url): array {
+    $url = amto_sanitize_video_url($url);
+    if ($url === '') {
+        return ['type' => 'none', 'src' => ''];
+    }
+    // YouTube (watch?v=, youtu.be/, embed/, shorts/)
+    if (preg_match('#(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})#i', $url, $m)) {
+        return ['type' => 'iframe', 'src' => 'https://www.youtube.com/embed/' . $m[1], 'provider' => 'YouTube'];
+    }
+    // Google Drive (/file/d/{ID})
+    if (preg_match('#drive\.google\.com/file/d/([A-Za-z0-9_-]+)#i', $url, $m)) {
+        return ['type' => 'iframe', 'src' => 'https://drive.google.com/file/d/' . $m[1] . '/preview', 'provider' => 'Google Drive'];
+    }
+    // Vimeo
+    if (preg_match('#vimeo\.com/(?:video/)?(\d+)#i', $url, $m)) {
+        return ['type' => 'iframe', 'src' => 'https://player.vimeo.com/video/' . $m[1], 'provider' => 'Vimeo'];
+    }
+    // Direct HTML5 video URL
+    if (amto_is_video_file($url)) {
+        return ['type' => 'html5', 'src' => $url, 'provider' => 'Video Direct'];
+    }
+    return ['type' => 'link', 'src' => $url, 'provider' => 'Tautan Video'];
 }
 
 // [SEC-Hardening] SCP-06/SCP-07 & LOG-03: Tolak & catat upaya POST dari role Read-Only Audit / non-pengelola
@@ -107,6 +169,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$can_manage) {
 // Handle POST Actions (Teacher / Admin)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
     require_sesskey();
+
+    // Hapus kelas dari daftar: soft-delete / void agar jejak audit tetap ada (SEC-05)
+    if ($action === 'delete_class') {
+        if (!$can_delete_class) {
+            if (function_exists('amto_log_audit_event')) {
+                amto_log_audit_event(
+                    'UNAUTHORIZED_CLASS_DELETE',
+                    'amto_schedules',
+                    $class_id,
+                    "role={$rbac_role}",
+                    "Blocked class delete attempt by " . fullname($USER) . " ({$rbac_role})"
+                );
+            }
+            http_response_code(403);
+            $notice_msg = 'Akses ditolak (403): Hanya Admin atau Training Manager yang dapat menghapus kelas.';
+            $notice_type = 'error';
+            $action = '';
+        } else {
+            $sched_id = required_param('sched_id', PARAM_INT);
+            $sched = $DB->get_record('amto_schedules', ['id' => $sched_id]);
+            if (!$sched || in_array(strtolower((string)$sched->status), ['void', 'voided'], true)) {
+                $m = 'Kelas tidak ditemukan atau sudah dihapus.';
+                header('Location: /amto/repository.php?msg=' . urlencode($m));
+                exit;
+            }
+            $sched->status = 'Voided';
+            $DB->update_record('amto_schedules', $sched);
+            if (function_exists('amto_sync_cross_db')) {
+                amto_sync_cross_db(true);
+            }
+            if (function_exists('amto_log_audit_event')) {
+                amto_log_audit_event(
+                    'SCHEDULE_VOID',
+                    'amto_schedules',
+                    $sched_id,
+                    'status=Voided',
+                    'Class voided from repository card menu by ' . fullname($USER)
+                );
+            }
+            $m = 'Kelas ' . $sched->program_name . ' (' . $sched->batch_code . ') berhasil dihapus dari daftar.';
+            header('Location: /amto/repository.php?msg=' . urlencode($m));
+            exit;
+        }
+    }
 
     // 1. TAHAP 1: Buat Wadah Bab Baru (Simpel: Urutan Bab + Judul Topik Bab + Deskripsi Singkat)
     if ($action === 'create_chapter') {
@@ -177,7 +283,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         }
     }
 
-    // 4. TAHAP 2A: Tambah Materi ke Dalam Bab Tertentu
+    // 4. TAHAP 2A: Tambah Materi (Dokumen / Slide / Video Pembelajaran) ke Dalam Bab Tertentu
     if ($action === 'add_material_to_chapter') {
         $target_class_id = required_param('target_class_id', PARAM_INT);
         $chapter_id = required_param('chapter_id', PARAM_INT);
@@ -187,6 +293,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         $title = trim(optional_param('title', '', PARAM_TEXT));
         $module_code = strtoupper(trim(optional_param('module_code', '', PARAM_TEXT)));
         $file_type = trim(optional_param('file_type', 'PDF Training Manual', PARAM_TEXT));
+        $video_url = amto_sanitize_video_url(optional_param('video_url', '', PARAM_RAW_TRIMMED));
         $description = trim(optional_param('description', '', PARAM_TEXT));
 
         if ($module_code === '') {
@@ -195,32 +302,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
 
         if ($title !== '') {
             $upload_res = amto_save_repo_file($module_code);
-            $rec = new stdClass();
-            $rec->module_code    = $module_code;
-            $rec->title          = $title;
-            $rec->category_type  = $category_type;
-            $rec->batch_code     = $batch_code;
-            $rec->chapter_id     = $chapter_id;
-            $rec->chapter_no     = $chapter_no;
-            $rec->file_type      = $file_type;
-            $rec->file_path      = $upload_res['path'];
-            $rec->file_size      = $upload_res['size'] ?: 'Materi Digital';
-            $rec->file_hash      = $upload_res['hash'] ?? '';
-            $rec->doc_version    = 'Rev. 01 - 2026';
-            $rec->description    = $description;
-            $rec->has_assessment = 'Tidak Ada Assessment';
-            $rec->uploaded_by    = $USER->id;
-            $rec->uploader_name  = fullname($USER);
-            $rec->status         = 'Published';
-            $rec->timecreated    = time();
+            if (!empty($upload_res['error'])) {
+                $notice_msg = $upload_res['error'];
+                $notice_type = 'danger';
+            } else {
+                if (($upload_res['path'] !== '' && amto_is_video_file($upload_res['path'])) || $video_url !== '') {
+                    if (stripos($file_type, 'Video') === false) {
+                        $file_type = 'Video Pembelajaran';
+                    }
+                }
+                $rec = new stdClass();
+                $rec->module_code    = $module_code;
+                $rec->title          = $title;
+                $rec->category_type  = $category_type;
+                $rec->batch_code     = $batch_code;
+                $rec->chapter_id     = $chapter_id;
+                $rec->chapter_no     = $chapter_no;
+                $rec->file_type      = $file_type;
+                $rec->file_path      = $upload_res['path'];
+                $rec->video_url      = $video_url;
+                $rec->file_size      = $upload_res['size'] ?: ($video_url !== '' ? 'Video Streaming' : 'Materi Digital');
+                $rec->file_hash      = $upload_res['hash'] ?? '';
+                $rec->doc_version    = 'Rev. 01 - 2026';
+                $rec->description    = $description;
+                $rec->has_assessment = 'Tidak Ada Assessment';
+                $rec->uploaded_by    = $USER->id;
+                $rec->uploader_name  = fullname($USER);
+                $rec->status         = 'Published';
+                $rec->timecreated    = time();
 
-            $new_mod_id = $DB->insert_record('amto_repository', $rec);
-            if (function_exists('amto_sync_cross_db')) {
-                amto_sync_cross_db(true);
+                $new_mod_id = $DB->insert_record('amto_repository', $rec);
+                if (function_exists('amto_sync_cross_db')) {
+                    amto_sync_cross_db(true);
+                }
+                $m = "Materi \"{$title}\" berhasil ditambahkan ke dalam {$chapter_no}.";
+                header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
+                exit;
             }
-            $m = "Materi \"{$title}\" berhasil ditambahkan ke dalam {$chapter_no}.";
-            header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
-            exit;
         }
     }
 
@@ -234,16 +352,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
             $mod->module_code = strtoupper(trim(optional_param('module_code', $mod->module_code, PARAM_TEXT)));
             $mod->file_type   = trim(optional_param('file_type', $mod->file_type, PARAM_TEXT));
             $mod->description = trim(optional_param('description', (string)$mod->description, PARAM_TEXT));
-            $upload_res = amto_save_repo_file($mod->module_code ?: 'mat');
-            if ($upload_res['path'] !== '') {
-                $mod->file_path = $upload_res['path'];
-                $mod->file_size = $upload_res['size'];
-                $mod->file_hash = $upload_res['hash'];
+            $raw_vurl         = optional_param('video_url', null, PARAM_RAW_TRIMMED);
+            if ($raw_vurl !== null) {
+                $mod->video_url = amto_sanitize_video_url($raw_vurl);
             }
-            $DB->update_record('amto_repository', $mod);
-            $m = "Materi \"{$mod->title}\" berhasil diperbarui.";
-            header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
-            exit;
+            $upload_res = amto_save_repo_file($mod->module_code ?: 'mat');
+            if (!empty($upload_res['error'])) {
+                $notice_msg = $upload_res['error'];
+                $notice_type = 'danger';
+            } else {
+                if ($upload_res['path'] !== '') {
+                    $mod->file_path = $upload_res['path'];
+                    $mod->file_size = $upload_res['size'];
+                    $mod->file_hash = $upload_res['hash'];
+                } else if (!empty($mod->video_url) && empty($mod->file_path)) {
+                    $mod->file_size = 'Video Streaming';
+                }
+                $DB->update_record('amto_repository', $mod);
+                $m = "Materi \"{$mod->title}\" berhasil diperbarui.";
+                header('Location: /amto/repository.php?class_id=' . $target_class_id . '&msg=' . urlencode($m));
+                exit;
+            }
         }
     }
 
@@ -276,7 +405,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
         $exam_type = trim(optional_param('exam_type', 'Written CBT (Multiple Choice)', PARAM_TEXT));
         $duration_mins = max(15, optional_param('duration_mins', 60, PARAM_INT));
         $passing_grade = max(50, min(100, optional_param('passing_grade', 75, PARAM_INT)));
-        $exam_date = trim(optional_param('exam_date', date('Y-m-d', strtotime('+7 days')), PARAM_TEXT));
+        $exam_date = amto_normalize_exam_deadline(trim(optional_param('exam_date', date('Y-m-d\T23:59', strtotime('+7 days')), PARAM_TEXT)));
 
         if ($exam_code === '') {
             $exam_code = 'CBT-' . strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $chapter_no)) . '-' . rand(10, 99);
@@ -294,6 +423,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
             $e->passing_grade = $passing_grade;
             $e->duration_mins = $duration_mins;
             $e->exam_date     = $exam_date;
+            $e->allow_late    = amto_read_allow_late();
             $e->assessor_name = fullname($USER);
             $e->status        = 'Active';
             $e->timecreated   = time();
@@ -330,6 +460,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
             $a->description     = $description;
             $a->attachment_path = $upload_res['path'];
             $a->deadline_at     = str_replace('T', ' ', $deadline_at);
+            $a->allow_late      = amto_read_allow_late();
             $a->passing_grade   = $passing_grade;
             $a->created_by      = fullname($USER);
             $a->status          = 'Active';
@@ -352,6 +483,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_manage) {
             $a->description   = trim(optional_param('description', (string)$a->description, PARAM_TEXT));
             $raw_dl           = trim(optional_param('deadline_at', $a->deadline_at, PARAM_TEXT));
             $a->deadline_at   = str_replace('T', ' ', $raw_dl);
+            $a->allow_late    = amto_read_allow_late();
             $a->passing_grade = max(50, min(100, optional_param('passing_grade', (int)$a->passing_grade, PARAM_INT)));
             $upload_res = amto_save_repo_file('assign_' . $assign_id);
             if ($upload_res['path'] !== '') {
@@ -631,6 +763,7 @@ echo amto_render_shared_styles();
     margin-top: 8px;
 }
 .celoe-course-card {
+    position: relative;
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 16px;
@@ -643,10 +776,74 @@ echo amto_render_shared_styles();
     text-decoration: none !important;
     color: inherit !important;
 }
+.celoe-course-card.menu-open {
+    overflow: visible;
+}
+.celoe-course-card-link {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    flex: 1;
+    text-decoration: none !important;
+    color: inherit !important;
+}
+.celoe-course-card.has-menu .celoe-card-banner .justify-content-between > .tatc-badge-approved {
+    margin-right: 20px;
+}
+.celoe-card-menu {
+    position: absolute;
+    top: 16px;
+    right: 14px;
+    z-index: 6;
+}
+.celoe-card-menu-btn {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    background: transparent;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+}
+.celoe-card-menu-dropdown {
+    display: none;
+    position: absolute;
+    top: 26px;
+    right: 0;
+    min-width: 150px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.16);
+    padding: 6px;
+    z-index: 8;
+}
+.celoe-card-menu.open .celoe-card-menu-dropdown {
+    display: block;
+}
+.celoe-card-menu-delete {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: #b91c1c;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+.celoe-card-menu-delete:hover {
+    background: #fef2f2;
+}
 .celoe-course-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 14px 28px rgba(185, 28, 28, 0.12);
-    border-color: #fca5a5;
+    transform: translateY(-6px);
+    box-shadow: 0 12px 30px -4px rgba(15, 23, 42, 0.1);
+    border-color: rgba(220, 38, 38, 0.3);
 }
 .celoe-card-banner {
     background: linear-gradient(135deg, #991b1b 0%, #dc2626 60%, #b91c1c 100%);
@@ -927,8 +1124,8 @@ echo amto_render_shared_styles();
     transition: background 0.14s ease, color 0.14s ease;
 }
 .celoe-nav-link:hover {
-    background: #fef2f2;
-    color: #b91c1c !important;
+    background: #f1f5f9;
+    color: #0f172a !important;
 }
 .celoe-nav-link span.celoe-nav-txt {
     overflow: hidden;
@@ -944,7 +1141,7 @@ echo amto_render_shared_styles();
     display: inline-block;
 }
 .celoe-nav-link:hover .celoe-nav-circle {
-    border-color: #b91c1c;
+    border-color: #dc2626;
 }
 .celoe-main-stage {
     flex: 1;
@@ -1021,25 +1218,28 @@ echo amto_render_shared_styles();
 }
 .celoe-tab-btn {
     background: transparent;
-    border: none;
-    border-bottom: 3px solid transparent;
-    padding: 10px 2px 11px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 6px 12px;
     font-size: 14px;
     font-weight: 500;
     color: #475569;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: all 0.2s ease;
     display: inline-flex;
     align-items: center;
     gap: 6px;
 }
 .celoe-tab-btn:hover {
-    color: #b91c1c;
+    color: #dc2626;
+    background: rgba(220, 38, 38, 0.06);
 }
 .celoe-tab-btn.is-active {
-    color: #b91c1c;
+    color: #dc2626;
     font-weight: 700;
-    border-bottom-color: #b91c1c;
+    background: rgba(220, 38, 38, 0.1);
+    border-color: rgba(220, 38, 38, 0.28);
+    border-bottom-color: rgba(220, 38, 38, 0.28);
 }
 .celoe-white-canvas {
     background: #ffffff;
@@ -1088,27 +1288,29 @@ echo amto_render_shared_styles();
     overflow: hidden;
     margin-bottom: 22px;
 }
-.celoe-intro-poster::before {
-    content: "";
-    position: absolute;
-    top: -38px;
-    left: -38px;
-    width: 128px;
-    height: 128px;
-    border-radius: 50%;
-    background: #c8102e;
-    z-index: 0;
+.celoe-video-drawer {
+    margin: -4px 0 12px;
+    padding: 16px;
+    background: #0f172a;
+    border-radius: 12px;
+    border: 1px solid #334155;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
 }
-.celoe-intro-poster::after {
-    content: "";
+.celoe-video-iframe-wrap {
+    position: relative;
+    width: 100%;
+    padding-top: 56.25%;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #000000;
+}
+.celoe-video-iframe-wrap iframe {
     position: absolute;
-    top: -48px;
-    right: -36px;
-    width: 145px;
-    height: 145px;
-    border-radius: 50%;
-    background: #18181b;
-    z-index: 0;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
 }
 .celoe-poster-inner {
     position: relative;
@@ -1159,8 +1361,8 @@ echo amto_render_shared_styles();
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .celoe-activity-card:hover {
-    border-color: #cbd5e1;
-    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+    border-color: rgba(220, 38, 38, 0.3);
+    box-shadow: 0 12px 30px -4px rgba(15, 23, 42, 0.1);
 }
 .celoe-act-icon {
     width: 42px;
@@ -1634,7 +1836,7 @@ echo amto_render_shared_styles();
 
                         <div class="celoe-intro-poster">
                             <div class="celoe-poster-inner">
-                                <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px; color:#c8102e; font-weight:900; font-size:14px; letter-spacing:2px; padding-left:44px;">
+                                <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px; color:#c8102e; font-weight:900; font-size:14px; letter-spacing:2px;">
                                     <span>&gt;&gt;&gt;&gt;</span>
                                     <span style="font-size:11.5px; color:#475569; letter-spacing:0.06em;">TELKOM UNIVERSITY AVIATION TRAINING CENTER &bull; AMTO 147D-19</span>
                                 </div>
@@ -1759,7 +1961,7 @@ echo amto_render_shared_styles();
                                                 <div class="tatc-form-grid mb-3">
                                                     <div>
                                                         <label class="tatc-label">Judul Materi *</label>
-                                                        <input type="text" name="title" class="tatc-input" placeholder="Contoh: Slide Materi 1 - Pengenalan Sistem" required>
+                                                        <input type="text" name="title" class="tatc-input" placeholder="Contoh: Video Pengenalan Sistem Pesawat / Slide Bab 1" required>
                                                     </div>
                                                     <div>
                                                         <label class="tatc-label">Jenis Bahan Ajar</label>
@@ -1767,17 +1969,23 @@ echo amto_render_shared_styles();
                                                             <option value="PDF Training Manual">PDF Training Manual (MTPM)</option>
                                                             <option value="Slide Presentasi Kelas">Slide Presentasi Kelas (PPT/PDF)</option>
                                                             <option value="Panduan Praktik Hangar (Job Card)">Panduan Praktik Hangar (Job Card)</option>
-                                                            <option value="Video Pembelajaran">Video Pembelajaran</option>
+                                                            <option value="Video Pembelajaran">Video Pembelajaran (MP4 / WebM / YouTube / Drive)</option>
                                                         </select>
                                                     </div>
                                                     <div>
-                                                        <label class="tatc-label">Pilih File Materi (PDF/PPT/DOC/Gambar)</label>
-                                                        <input type="file" name="repo_file" class="tatc-input" accept=".pdf,.ppt,.pptx,.doc,.docx,.mp4,.zip,.png,.jpg,.jpeg">
+                                                        <label class="tatc-label">Upload File Materi / Video (PDF, PPT, DOC, Gambar, MP4/WebM/MOV — Maks 2 GB)</label>
+                                                        <input type="file" name="repo_file" class="tatc-input" accept=".pdf,.ppt,.pptx,.doc,.docx,.mp4,.webm,.mov,.m4v,.ogg,.ogv,.zip,.png,.jpg,.jpeg">
                                                     </div>
                                                 </div>
-                                                <div class="mb-3">
-                                                    <label class="tatc-label">Keterangan / Catatan Materi (Opsional)</label>
-                                                    <input type="text" name="description" class="tatc-input" placeholder="Contoh: Silakan pelajari dokumen ini sebelum sesi kelas dimulai.">
+                                                <div class="tatc-form-grid mb-3">
+                                                    <div>
+                                                        <label class="tatc-label">Link Video Pembelajaran (Opsional — YouTube / Google Drive / Vimeo)</label>
+                                                        <input type="url" name="video_url" class="tatc-input" placeholder="Contoh: https://www.youtube.com/watch?v=... atau link Google Drive">
+                                                    </div>
+                                                    <div>
+                                                        <label class="tatc-label">Keterangan / Catatan Materi (Opsional)</label>
+                                                        <input type="text" name="description" class="tatc-input" placeholder="Contoh: Silakan tonton video atau pelajari dokumen ini sebelum sesi kelas dimulai.">
+                                                    </div>
                                                 </div>
                                                 <div class="d-flex justify-content-end gap-2">
                                                     <button type="button" class="tatc-btn-outline" style="padding:6px 12px; font-size:12px;" onclick="document.getElementById('addMatDrawer_<?php echo $cid; ?>').style.display='none';">Batal</button>
@@ -1819,8 +2027,8 @@ echo amto_render_shared_styles();
                                                         </select>
                                                     </div>
                                                     <div>
-                                                        <label class="tatc-label">Tanggal Pelaksanaan</label>
-                                                        <input type="date" name="exam_date" class="tatc-input" value="<?php echo date('Y-m-d', strtotime('+7 days')); ?>">
+                                                        <label class="tatc-label">Deadline Quiz (Tanggal &amp; Jam) *</label>
+                                                        <input type="datetime-local" name="exam_date" class="tatc-input" value="<?php echo date('Y-m-d\T23:59', strtotime('+7 days')); ?>" required>
                                                     </div>
                                                     <div>
                                                         <label class="tatc-label">Durasi (Menit)</label>
@@ -1830,6 +2038,7 @@ echo amto_render_shared_styles();
                                                         <label class="tatc-label">Passing Grade (Standar CASR 147: 75)</label>
                                                         <input type="number" name="passing_grade" class="tatc-input" value="75" min="50" max="100">
                                                     </div>
+                                                    <?php echo amto_render_allow_late_field(); ?>
                                                 </div>
                                                 <div style="font-size:12px; color:#92400e; margin-bottom:10px;">
                                                     * Setelah Quiz dibuat, klik tombol <strong>"+ Kelola Soal &amp; Gambar"</strong> pada item Quiz tersebut untuk menambahkan butir soal <strong>Pilihan Ganda</strong> atau <strong>Essay</strong> beserta <strong>Lampiran Gambar Soal</strong>.
@@ -1877,6 +2086,7 @@ echo amto_render_shared_styles();
                                                         <label class="tatc-label">Passing Grade Assignment</label>
                                                         <input type="number" name="passing_grade" class="tatc-input" value="75" min="50" max="100">
                                                     </div>
+                                                    <?php echo amto_render_allow_late_field(); ?>
                                                 </div>
                                                 <div class="d-flex justify-content-end gap-2">
                                                     <button type="button" class="tatc-btn-outline" style="padding:6px 12px; font-size:12px;" onclick="document.getElementById('addAsgDrawer_<?php echo $cid; ?>').style.display='none';">Batal</button>
@@ -1933,20 +2143,45 @@ echo amto_render_shared_styles();
                                         </div>
                                     <?php else: ?>
                                         <div style="padding-left: 30px;">
-                                            <!-- ITEM MATERI -->
+                                            <!-- ITEM MATERI (DOKUMEN & VIDEO PEMBELAJARAN) -->
                                             <?php foreach ($ch_materials as $item): ?>
+                                                <?php
+                                                $item_id = (int)$item->id;
+                                                $item_vurl = isset($item->video_url) ? trim((string)$item->video_url) : '';
+                                                $is_uploaded_video = (!empty($item->file_path) && amto_is_video_file((string)$item->file_path));
+                                                $embed_info = $item_vurl !== '' ? amto_parse_video_embed($item_vurl) : ['type' => 'none', 'src' => ''];
+                                                $has_inline_video = $is_uploaded_video || in_array($embed_info['type'], ['iframe', 'html5'], true);
+                                                $is_video_item = $has_inline_video || ($item_vurl !== '') || (stripos((string)$item->file_type, 'Video') !== false);
+                                                ?>
                                                 <div class="celoe-activity-card">
                                                     <div class="d-flex align-items-start gap-3" style="max-width: 680px;">
-                                                        <div class="celoe-act-icon" style="background:#e0f2fe; color:#0284c7;">
-                                                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                                                        </div>
+                                                        <?php if ($is_video_item): ?>
+                                                            <div class="celoe-act-icon" style="background:#fee2e2; color:#dc2626;">
+                                                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                                                            </div>
+                                                        <?php else: ?>
+                                                            <div class="celoe-act-icon" style="background:#e0f2fe; color:#0284c7;">
+                                                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                                                            </div>
+                                                        <?php endif; ?>
                                                         <div>
-                                                            <div style="font-size:10.5px; font-weight:800; color:#0284c7; text-transform:uppercase; letter-spacing:0.04em;">
-                                                                MODUL MATERI &bull; <?php echo s($item->file_type); ?>
+                                                            <div style="font-size:10.5px; font-weight:800; color:<?php echo $is_video_item ? '#dc2626' : '#0284c7'; ?>; text-transform:uppercase; letter-spacing:0.04em;">
+                                                                <?php echo $is_video_item ? 'VIDEO PEMBELAJARAN' : 'MODUL MATERI'; ?> &bull; <?php echo s($item->file_type); ?>
+                                                                <?php if (!empty($embed_info['provider'])): ?>
+                                                                    &bull; <?php echo s($embed_info['provider']); ?>
+                                                                <?php endif; ?>
                                                             </div>
                                                             <div style="font-size:14.5px; font-weight:700; color:#0f172a; margin-top:1px;">
-                                                                <?php if (!empty($item->file_path)): ?>
-                                                                    <a href="/amto/download.php?type=repo&amp;id=<?php echo (int)$item->id; ?>" target="_blank" style="color:#0f172a; text-decoration:none;">
+                                                                <?php if ($has_inline_video): ?>
+                                                                    <a href="javascript:void(0)" onclick="celoeToggleVideoPlayer(<?php echo $item_id; ?>)" style="color:#0f172a; text-decoration:none;">
+                                                                        <?php echo s($item->title); ?>
+                                                                    </a>
+                                                                <?php elseif (!empty($item->file_path)): ?>
+                                                                    <a href="/amto/download.php?type=repo&amp;id=<?php echo $item_id; ?>" target="_blank" style="color:#0f172a; text-decoration:none;">
+                                                                        <?php echo s($item->title); ?>
+                                                                    </a>
+                                                                <?php elseif ($item_vurl !== ''): ?>
+                                                                    <a href="<?php echo s($item_vurl); ?>" target="_blank" rel="noopener noreferrer" style="color:#0f172a; text-decoration:none;">
                                                                         <?php echo s($item->title); ?>
                                                                     </a>
                                                                 <?php else: ?>
@@ -1965,19 +2200,28 @@ echo amto_render_shared_styles();
                                                     </div>
 
                                                     <div class="d-flex flex-wrap gap-1 align-items-center">
+                                                        <?php if ($has_inline_video): ?>
+                                                            <button type="button" id="videoToggleBtn_<?php echo $item_id; ?>" class="tatc-btn-red" style="padding: 6px 12px; font-size: 12px;" onclick="celoeToggleVideoPlayer(<?php echo $item_id; ?>)">
+                                                                Putar Video
+                                                            </button>
+                                                        <?php endif; ?>
                                                         <?php if (!empty($item->file_path)): ?>
-                                                            <a href="/amto/download.php?type=repo&amp;id=<?php echo (int)$item->id; ?>" target="_blank" class="tatc-btn-red" style="padding: 6px 12px; font-size: 12px;">
-                                                                <?php echo $can_manage ? 'Lihat File' : 'Buka / Unduh Materi'; ?>
+                                                            <a href="/amto/download.php?type=repo&amp;id=<?php echo $item_id; ?>" target="_blank" class="<?php echo $has_inline_video ? 'tatc-btn-outline' : 'tatc-btn-red'; ?>" style="padding: 6px 12px; font-size: 12px;">
+                                                                <?php echo $is_uploaded_video ? 'Unduh Video' : ($can_manage ? 'Lihat File' : 'Buka / Unduh Materi'); ?>
+                                                            </a>
+                                                        <?php elseif ($item_vurl !== '' && !$has_inline_video): ?>
+                                                            <a href="<?php echo s($item_vurl); ?>" target="_blank" rel="noopener noreferrer" class="tatc-btn-red" style="padding: 6px 12px; font-size: 12px;">
+                                                                Buka Video &rarr;
                                                             </a>
                                                         <?php endif; ?>
                                                         <?php if ($can_manage): ?>
-                                                            <button type="button" class="tatc-btn-outline" style="padding: 6px 10px; font-size: 12px; color:#1d4ed8 !important; border-color:#bfdbfe; background:#eff6ff;" onclick="var em=document.getElementById('editMat_<?php echo (int)$item->id; ?>'); em.style.display=(em.style.display==='none'?'block':'none');">
+                                                            <button type="button" class="tatc-btn-outline" style="padding: 6px 10px; font-size: 12px; color:#1d4ed8 !important; border-color:#bfdbfe; background:#eff6ff;" onclick="var em=document.getElementById('editMat_<?php echo $item_id; ?>'); em.style.display=(em.style.display==='none'?'block':'none');">
                                                                 Edit
                                                             </button>
                                                             <form method="post" action="/amto/repository.php?class_id=<?php echo (int)$selected_class->id; ?>" style="display:inline;" onsubmit="return confirm('Hapus materi ini dari <?php echo s($ch->chapter_no); ?>?');">
                                                                 <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
                                                                 <input type="hidden" name="action" value="delete_module">
-                                                                <input type="hidden" name="mod_id" value="<?php echo (int)$item->id; ?>">
+                                                                <input type="hidden" name="mod_id" value="<?php echo $item_id; ?>">
                                                                 <input type="hidden" name="target_class_id" value="<?php echo (int)$selected_class->id; ?>">
                                                                 <button type="submit" class="tatc-btn-outline" style="padding: 6px 10px; font-size: 12px; color:#b91c1c !important; border-color:#fecaca; background:#fef2f2;">
                                                                     Hapus
@@ -1987,12 +2231,46 @@ echo amto_render_shared_styles();
                                                     </div>
                                                 </div>
 
+                                                <?php if ($has_inline_video): ?>
+                                                    <div id="videoPlayerWrap_<?php echo $item_id; ?>" class="celoe-video-drawer" style="display:none;">
+                                                        <div class="d-flex justify-content-between align-items-center mb-2">
+                                                            <div style="color:#f8fafc; font-weight:700; font-size:13.5px;">
+                                                                Pemutar Video: <?php echo s($item->title); ?>
+                                                            </div>
+                                                            <button type="button" class="tatc-btn-outline" style="padding:4px 10px; font-size:11.5px; background:rgba(255,255,255,0.1); color:#ffffff !important; border-color:rgba(255,255,255,0.25);" onclick="celoeToggleVideoPlayer(<?php echo $item_id; ?>)">
+                                                                Tutup Pemutar
+                                                            </button>
+                                                        </div>
+                                                        <?php if ($is_uploaded_video): ?>
+                                                            <video id="videoEl_<?php echo $item_id; ?>" controls playsinline preload="metadata" style="width:100%; max-height:460px; border-radius:8px; background:#000000; display:block;">
+                                                                <source src="/amto/download.php?type=repo&amp;id=<?php echo $item_id; ?>">
+                                                                Browser Anda tidak mendukung pemutar video HTML5.
+                                                            </video>
+                                                        <?php elseif ($embed_info['type'] === 'iframe'): ?>
+                                                            <div class="celoe-video-iframe-wrap">
+                                                                <iframe
+                                                                    id="videoIframe_<?php echo $item_id; ?>"
+                                                                    data-src="<?php echo s($embed_info['src']); ?>"
+                                                                    src=""
+                                                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                                                                    referrerpolicy="strict-origin-when-cross-origin"
+                                                                    allowfullscreen
+                                                                ></iframe>
+                                                            </div>
+                                                        <?php elseif ($embed_info['type'] === 'html5'): ?>
+                                                            <video id="videoEl_<?php echo $item_id; ?>" controls playsinline preload="metadata" style="width:100%; max-height:460px; border-radius:8px; background:#000000; display:block;" src="<?php echo s($embed_info['src']); ?>">
+                                                                Browser Anda tidak mendukung pemutar video HTML5.
+                                                            </video>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                <?php endif; ?>
+
                                                 <?php if ($can_manage): ?>
-                                                    <div id="editMat_<?php echo (int)$item->id; ?>" class="celoe-inline-drawer" style="display:none; background:#eff6ff; border-color:#bfdbfe;">
+                                                    <div id="editMat_<?php echo $item_id; ?>" class="celoe-inline-drawer" style="display:none; background:#eff6ff; border-color:#bfdbfe;">
                                                         <form method="post" action="/amto/repository.php?class_id=<?php echo (int)$selected_class->id; ?>" enctype="multipart/form-data">
                                                             <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
                                                             <input type="hidden" name="action" value="edit_material">
-                                                            <input type="hidden" name="mod_id" value="<?php echo (int)$item->id; ?>">
+                                                            <input type="hidden" name="mod_id" value="<?php echo $item_id; ?>">
                                                             <input type="hidden" name="target_class_id" value="<?php echo (int)$selected_class->id; ?>">
                                                             <div class="tatc-form-grid mb-2">
                                                                 <div>
@@ -2001,19 +2279,30 @@ echo amto_render_shared_styles();
                                                                 </div>
                                                                 <div>
                                                                     <label class="tatc-label">Jenis Bahan Ajar</label>
-                                                                    <input type="text" name="file_type" class="tatc-input" value="<?php echo s($item->file_type); ?>">
+                                                                    <select name="file_type" class="tatc-select">
+                                                                        <option value="PDF Training Manual" <?php echo ($item->file_type === 'PDF Training Manual') ? 'selected' : ''; ?>>PDF Training Manual (MTPM)</option>
+                                                                        <option value="Slide Presentasi Kelas" <?php echo ($item->file_type === 'Slide Presentasi Kelas') ? 'selected' : ''; ?>>Slide Presentasi Kelas (PPT/PDF)</option>
+                                                                        <option value="Panduan Praktik Hangar (Job Card)" <?php echo ($item->file_type === 'Panduan Praktik Hangar (Job Card)') ? 'selected' : ''; ?>>Panduan Praktik Hangar (Job Card)</option>
+                                                                        <option value="Video Pembelajaran" <?php echo ($item->file_type === 'Video Pembelajaran') ? 'selected' : ''; ?>>Video Pembelajaran (MP4 / WebM / YouTube / Drive)</option>
+                                                                    </select>
                                                                 </div>
                                                                 <div>
-                                                                    <label class="tatc-label">Ganti File (Opsional)</label>
-                                                                    <input type="file" name="repo_file" class="tatc-input">
+                                                                    <label class="tatc-label">Ganti File / Video (Opsional, Maks 2 GB)</label>
+                                                                    <input type="file" name="repo_file" class="tatc-input" accept=".pdf,.ppt,.pptx,.doc,.docx,.mp4,.webm,.mov,.m4v,.ogg,.ogv,.zip,.png,.jpg,.jpeg">
                                                                 </div>
                                                             </div>
-                                                            <div class="mb-2">
-                                                                <label class="tatc-label">Keterangan Materi</label>
-                                                                <input type="text" name="description" class="tatc-input" value="<?php echo s((string)$item->description); ?>">
+                                                            <div class="tatc-form-grid mb-2">
+                                                                <div>
+                                                                    <label class="tatc-label">Link Video Pembelajaran (YouTube / Google Drive / Vimeo)</label>
+                                                                    <input type="url" name="video_url" class="tatc-input" value="<?php echo s($item_vurl); ?>" placeholder="https://www.youtube.com/watch?v=...">
+                                                                </div>
+                                                                <div>
+                                                                    <label class="tatc-label">Keterangan Materi</label>
+                                                                    <input type="text" name="description" class="tatc-input" value="<?php echo s((string)$item->description); ?>">
+                                                                </div>
                                                             </div>
                                                             <div class="d-flex justify-content-end gap-2">
-                                                                <button type="button" class="tatc-btn-outline" style="padding:5px 10px; font-size:12px;" onclick="document.getElementById('editMat_<?php echo (int)$item->id; ?>').style.display='none';">Batal</button>
+                                                                <button type="button" class="tatc-btn-outline" style="padding:5px 10px; font-size:12px;" onclick="document.getElementById('editMat_<?php echo $item_id; ?>').style.display='none';">Batal</button>
                                                                 <button type="submit" class="tatc-btn-red" style="padding:5px 12px; font-size:12px;">Simpan Perubahan Materi</button>
                                                             </div>
                                                         </form>
@@ -2045,7 +2334,10 @@ echo amto_render_shared_styles();
                                                                 Format: <?php echo s($cex->exam_type); ?> &bull;
                                                                 Passing Grade: <strong><?php echo (int)$cex->passing_grade; ?>/100</strong> &bull;
                                                                 Durasi: <strong><?php echo (int)$cex->duration_mins; ?> Menit</strong> &bull;
-                                                                Jadwal: <strong><?php echo s($cex->exam_date); ?></strong>
+                                                                Deadline: <strong><?php echo s(amto_exam_close_label($cex)); ?> WIB</strong>
+                                                                <?php if (amto_exam_is_past($cex)): ?>
+                                                                    &bull; <?php echo amto_late_work_allowed($cex) ? 'Masih dibuka, pengerjaan terlambat' : 'Waktu habis'; ?>
+                                                                <?php endif; ?>
                                                             </div>
                                                         </div>
                                                     </div>
@@ -2072,9 +2364,13 @@ echo amto_render_shared_styles();
                                                             </form>
                                                         </div>
                                                     <?php else: ?>
-                                                        <a href="/amto/ujian_logbook.php?tab=ujian&amp;take_exam=<?php echo (int)$cex->id; ?>" class="tatc-btn-red" style="padding: 7px 14px; font-size: 12.5px;">
-                                                            Kerjakan Quiz / Ujian &rarr;
-                                                        </a>
+                                                        <?php if (amto_late_work_blocked($cex, true)): ?>
+                                                            <span class="tatc-badge tatc-badge-rejected">Waktu habis, quiz tidak bisa dikerjakan</span>
+                                                        <?php else: ?>
+                                                            <a href="/amto/ujian_logbook.php?tab=ujian&amp;take_exam=<?php echo (int)$cex->id; ?>" class="tatc-btn-red" style="padding: 7px 14px; font-size: 12.5px;">
+                                                                <?php echo amto_exam_is_past($cex) ? 'Kerjakan Quiz (Terlambat) &rarr;' : 'Kerjakan Quiz / Ujian &rarr;'; ?>
+                                                            </a>
+                                                        <?php endif; ?>
                                                     <?php endif; ?>
                                                 </div>
                                             <?php endforeach; ?>
@@ -2097,7 +2393,7 @@ echo amto_render_shared_styles();
                                                                     ASSIGNMENT / PENUGASAN
                                                                 </span>
                                                                 <span class="tatc-doc-pill" style="margin:0; padding:2px 8px; font-size:10.5px; <?php echo $is_expired ? 'background:#fee2e2; color:#b91c1c;' : 'background:#dcfce7; color:#15803d;'; ?> font-weight:700;">
-                                                                    Deadline: <?php echo s($asg->deadline_at); ?> WIB <?php echo $is_expired ? '(Melewati Deadline)' : '(Dibuka)'; ?>
+                                                                    Deadline: <?php echo s($asg->deadline_at); ?> WIB <?php echo $is_expired ? (amto_late_work_allowed($asg) ? '(Terlambat, masih dibuka)' : '(Ditutup)') : '(Dibuka)'; ?>
                                                                 </span>
                                                             </div>
                                                             <div style="font-size:14.5px; font-weight:700; color:#0f172a; margin-top:1px;">
@@ -2138,9 +2434,13 @@ echo amto_render_shared_styles();
                                                                 </button>
                                                             </form>
                                                         <?php else: ?>
-                                                            <a href="/amto/ujian_logbook.php?tab=assignment&amp;submit_assign=<?php echo (int)$asg->id; ?>" class="tatc-btn-red" style="padding: 7px 14px; font-size: 12.5px; background:#6d28d9;">
-                                                                Kerjakan &amp; Kumpulkan Tugas &rarr;
-                                                            </a>
+                                                            <?php if (amto_late_work_blocked($asg)): ?>
+                                                                <span class="tatc-badge tatc-badge-rejected">Waktu habis, tugas tidak bisa dikumpulkan</span>
+                                                            <?php else: ?>
+                                                                <a href="/amto/ujian_logbook.php?tab=assignment&amp;submit_assign=<?php echo (int)$asg->id; ?>" class="tatc-btn-red" style="padding: 7px 14px; font-size: 12.5px; background:#6d28d9;">
+                                                                    <?php echo $is_expired ? 'Kumpulkan Terlambat &rarr;' : 'Kerjakan &amp; Kumpulkan Tugas &rarr;'; ?>
+                                                                </a>
+                                                            <?php endif; ?>
                                                         <?php endif; ?>
                                                     </div>
                                                 </div>
@@ -2169,6 +2469,9 @@ echo amto_render_shared_styles();
                                                             <div class="mb-2">
                                                                 <label class="tatc-label">Instruksi Penugasan</label>
                                                                 <input type="text" name="description" class="tatc-input" value="<?php echo s((string)$asg->description); ?>">
+                                                            </div>
+                                                            <div class="mb-2">
+                                                                <?php echo amto_render_allow_late_field((int)($asg->allow_late ?? 1)); ?>
                                                             </div>
                                                             <div class="d-flex justify-content-end gap-2">
                                                                 <button type="button" class="tatc-btn-outline" style="padding:5px 10px; font-size:12px;" onclick="document.getElementById('editAsg_<?php echo (int)$asg->id; ?>').style.display='none';">Batal</button>
@@ -2832,6 +3135,31 @@ echo amto_render_shared_styles();
         celoeScrollTo(secId);
     }
 
+    function celoeToggleVideoPlayer(modId) {
+        var wrap = document.getElementById('videoPlayerWrap_' + modId);
+        var btn = document.getElementById('videoToggleBtn_' + modId);
+        var vid = document.getElementById('videoEl_' + modId);
+        var ifr = document.getElementById('videoIframe_' + modId);
+        if (!wrap) return;
+        var isHidden = (wrap.style.display === 'none' || wrap.style.display === '');
+        if (isHidden) {
+            wrap.style.display = 'block';
+            if (ifr && !ifr.getAttribute('src')) {
+                ifr.setAttribute('src', ifr.getAttribute('data-src') || '');
+            }
+            if (btn) btn.textContent = 'Tutup Video';
+        } else {
+            wrap.style.display = 'none';
+            if (vid && typeof vid.pause === 'function') {
+                vid.pause();
+            }
+            if (ifr) {
+                ifr.setAttribute('src', '');
+            }
+            if (btn) btn.textContent = 'Putar Video';
+        }
+    }
+
     (function() {
         function checkHashForPresensi() {
             if (window.location.hash === '#jadwalPresensiSection') {
@@ -2949,7 +3277,8 @@ echo amto_render_shared_styles();
                         }
                     }
                     ?>
-                    <a href="/amto/repository.php?class_id=<?php echo (int)$cls->id; ?>" class="celoe-course-card">
+                    <div class="celoe-course-card<?php echo $can_delete_class ? ' has-menu' : ''; ?>">
+                    <a href="/amto/repository.php?class_id=<?php echo (int)$cls->id; ?>" class="celoe-course-card-link">
                         <div>
                             <div class="celoe-card-banner">
                                 <div class="d-flex justify-content-between align-items-center">
@@ -2999,8 +3328,62 @@ echo amto_render_shared_styles();
                             </span>
                         </div>
                     </a>
+                        <?php if ($can_delete_class): ?>
+                            <div class="celoe-card-menu">
+                                <button type="button" class="celoe-card-menu-btn" aria-haspopup="true" aria-expanded="false" aria-label="Menu kelas <?php echo s($cls->program_name); ?>">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+                                </button>
+                                <div class="celoe-card-menu-dropdown" role="menu">
+                                    <form method="post" action="/amto/repository.php" onsubmit="return confirm('Hapus kelas <?php echo s($cls->program_name); ?> (<?php echo s($cls->batch_code); ?>) dari daftar?');">
+                                        <input type="hidden" name="sesskey" value="<?php echo sesskey(); ?>">
+                                        <input type="hidden" name="action" value="delete_class">
+                                        <input type="hidden" name="sched_id" value="<?php echo (int)$cls->id; ?>">
+                                        <button type="submit" class="celoe-card-menu-delete" role="menuitem">Hapus kelas</button>
+                                    </form>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+                    </div>
                 <?php endforeach; ?>
             </div>
+            <?php if ($can_delete_class): ?>
+            <script>
+            (function () {
+                function closeMenus(except) {
+                    document.querySelectorAll('.celoe-card-menu.open').forEach(function (menu) {
+                        if (menu !== except) {
+                            menu.classList.remove('open');
+                            var card = menu.closest('.celoe-course-card');
+                            if (card) card.classList.remove('menu-open');
+                            var btn = menu.querySelector('.celoe-card-menu-btn');
+                            if (btn) btn.setAttribute('aria-expanded', 'false');
+                        }
+                    });
+                }
+                document.addEventListener('click', function (event) {
+                    var btn = event.target.closest('.celoe-card-menu-btn');
+                    if (btn) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        var menu = btn.closest('.celoe-card-menu');
+                        var willOpen = !menu.classList.contains('open');
+                        closeMenus(menu);
+                        menu.classList.toggle('open', willOpen);
+                        var card = menu.closest('.celoe-course-card');
+                        if (card) card.classList.toggle('menu-open', willOpen);
+                        btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+                        return;
+                    }
+                    if (!event.target.closest('.celoe-card-menu')) {
+                        closeMenus(null);
+                    }
+                });
+                document.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape') closeMenus(null);
+                });
+            })();
+            </script>
+            <?php endif; ?>
         <?php endif; ?>
     </div>
 <?php endif; ?>

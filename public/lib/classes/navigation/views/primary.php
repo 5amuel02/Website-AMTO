@@ -82,6 +82,11 @@ class primary extends view {
 
         $showsiteadminnode = empty($this->page->theme->removedprimarynavitems) ||
             !in_array('siteadminnode', $this->page->theme->removedprimarynavitems);
+        // AMTO keeps site settings under More → Sistem & Keamanan, so the primary bar
+        // has room for the Kelas tab.
+        if (function_exists('amto_get_effective_role')) {
+            $showsiteadminnode = false;
+        }
 
         if ($showsiteadminnode && (!function_exists('amto_get_effective_role') || amto_get_effective_role() === 'admin') && $node = $this->get_site_admin_node()) {
             // We don't need everything from the node just the initial link.

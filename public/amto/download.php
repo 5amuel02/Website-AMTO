@@ -107,16 +107,19 @@ if ($type === 'reg') {
         throw new moodle_exception('filenotfound', 'error');
     }
 
-    // [DP-09] Verify SHA-256 Integrity Checksum if stored
-    if (!empty($mod->file_hash)) {
+    // [DP-09] Verify SHA-256 Integrity Checksum if stored (cached per session for Range video seeks to avoid re-hashing up to 2GB per chunk)
+    $is_range_req = !empty($_SERVER['HTTP_RANGE']);
+    $already_verified = !empty($_SESSION['amto_verified_repo_hash'][$id]) && hash_equals((string)$_SESSION['amto_verified_repo_hash'][$id], (string)$mod->file_hash);
+    if (!empty($mod->file_hash) && !($is_range_req && $already_verified)) {
         $actual_hash = hash_file('sha256', $fullpath);
         if (!hash_equals($mod->file_hash, $actual_hash)) {
             http_response_code(500);
             throw new moodle_exception('error', 'error', '', 'Peringatan Integritas Dokumen (DP-09): Checksum SHA-256 dokumen tidak cocok!');
         }
+        $_SESSION['amto_verified_repo_hash'][$id] = $mod->file_hash;
     }
 
-    if (function_exists('amto_log_audit_event')) {
+    if (!$is_range_req && function_exists('amto_log_audit_event')) {
         amto_log_audit_event('REPO_DOWNLOAD', 'amto_repository', $id, $mod->module_code, 'Downloaded controlled training manual: ' . $filename);
     }
 
@@ -126,12 +129,66 @@ if ($type === 'reg') {
         finfo_close($finfo);
     }
 
+    $ext_lower = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+    $video_mime_map = [
+        'mp4'  => 'video/mp4',
+        'm4v'  => 'video/mp4',
+        'webm' => 'video/webm',
+        'ogv'  => 'video/ogg',
+        'ogg'  => 'video/ogg',
+        'mov'  => 'video/quicktime',
+    ];
+    if (isset($video_mime_map[$ext_lower]) && strpos($mime, 'video/') !== 0) {
+        $mime = $video_mime_map[$ext_lower];
+    }
+
+    $filesize = filesize($fullpath);
+    $is_video = (strpos($mime, 'video/') === 0);
+
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
     header('Cache-Control: private, max-age=300');
     header('Content-Type: ' . $mime);
-    header('Content-Length: ' . filesize($fullpath));
+    header('Accept-Ranges: bytes');
     header('Content-Disposition: inline; filename="' . rawurlencode($filename) . '"');
+
+    // Support HTTP Range Requests (206 Partial Content) for smooth HTML5 video streaming & seeking
+    if ($is_video && !empty($_SERVER['HTTP_RANGE']) && preg_match('/bytes=(\d*)-(\d*)/i', $_SERVER['HTTP_RANGE'], $rm)) {
+        $start = ($rm[1] !== '') ? (int)$rm[1] : 0;
+        $end = ($rm[2] !== '') ? (int)$rm[2] : ($filesize - 1);
+        if ($start > $end || $start >= $filesize) {
+            http_response_code(416);
+            header("Content-Range: bytes */{$filesize}");
+            exit;
+        }
+        $end = min($end, $filesize - 1);
+        $length = $end - $start + 1;
+        http_response_code(206);
+        header("Content-Range: bytes {$start}-{$end}/{$filesize}");
+        header('Content-Length: ' . $length);
+
+        $fp = fopen($fullpath, 'rb');
+        if ($fp) {
+            fseek($fp, $start);
+            $remaining = $length;
+            while ($remaining > 0 && !feof($fp)) {
+                $chunk = fread($fp, min(65536, $remaining));
+                if ($chunk === false) {
+                    break;
+                }
+                echo $chunk;
+                $remaining -= strlen($chunk);
+                if (ob_get_level() > 0) {
+                    ob_flush();
+                }
+                flush();
+            }
+            fclose($fp);
+        }
+        exit;
+    }
+
+    header('Content-Length: ' . $filesize);
     readfile($fullpath);
     exit;
 } else if (in_array($type, ['quizimg', 'assign', 'assignsub'], true)) {

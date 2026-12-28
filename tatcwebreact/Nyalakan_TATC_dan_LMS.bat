@@ -1,5 +1,5 @@
 @echo off
-title Server Terpadu TATC Portal (5173) & Moodle LMS AMTO (8080)
+title Server Terpadu TATC Portal (5173) & Moodle LMS AMTO (8081)
 echo ====================================================================
 echo   MENYALAKAN SERVER DATABASE MARIADB, MOODLE LMS, DAN TATC REACT
 echo ====================================================================
@@ -17,13 +17,13 @@ if "%ERRORLEVEL%"=="0" (
     echo       MariaDB berhasil dinyalakan di Port 3307.
 )
 
-echo [2/3] Memeriksa Apache Moodle LMS (http://localhost:8080)...
+echo [2/3] Memeriksa Apache Moodle LMS (http://localhost:8081)...
 tasklist /FI "IMAGENAME eq httpd.exe" 2>NUL | find /I /N "httpd.exe">NUL
 if "%ERRORLEVEL%"=="0" (
-    echo       Apache sudah aktif di Port 8080.
+    echo       Apache sudah aktif di Port 8081.
 ) else (
     start "" /b "C:\moodle\server\apache\bin\httpd.exe"
-    echo       Apache berhasil dinyalakan di Port 8080.
+    echo       Apache berhasil dinyalakan di Port 8081.
 )
 
 echo [3/3] Menyalakan TATC Web React (http://localhost:5173 ^& API 3001)...

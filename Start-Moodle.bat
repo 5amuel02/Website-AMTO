@@ -6,8 +6,8 @@ if exist "C:\moodle\server\mysql\bin\mysqld.exe" (
 ) else (
     start "" /B "D:\AMTO\.runtime\mariadb\bin\mysqld.exe" --defaults-file="D:\AMTO\.runtime\mariadb\my.ini"
     timeout /t 2 /nobreak >nul
-    start "" /B "D:\AMTO\.runtime\php\php.exe" -c "D:\AMTO\.runtime\php\php.ini" -S 0.0.0.0:8080 -t "D:\AMTO\Website-AMTO\public" "D:\AMTO\.runtime\router.php"
+    start "" /B "D:\AMTO\.runtime\php\php.exe" -c "D:\AMTO\.runtime\php\php.ini" -S 0.0.0.0:8081 -t "D:\AMTO\Website-AMTO\public" "D:\AMTO\.runtime\router.php"
 )
-echo Server Moodle AMTO sudah menyala di http://localhost:8080 (MariaDB Port 3307)
-start http://localhost:8080
+echo Server Moodle AMTO sudah menyala di http://localhost:8081 (MariaDB Port 3307)
+start http://localhost:8081
 pause

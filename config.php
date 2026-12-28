@@ -23,7 +23,7 @@ $amto_scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'htt
 if (!empty($_SERVER['HTTP_HOST']) && preg_match('/^[a-zA-Z0-9.\-]+(:[0-9]{1,5})?$/', $_SERVER['HTTP_HOST'])) {
     $CFG->wwwroot = $amto_scheme . $_SERVER['HTTP_HOST'];
 } else {
-    $CFG->wwwroot = 'http://localhost:8080';
+    $CFG->wwwroot = 'http://localhost:8081';
 }
 
 $default_dataroot = is_dir('C:\\moodle\\server/moodledata') ? 'C:\\moodle\\server/moodledata' : 'D:/AMTO/moodledata';

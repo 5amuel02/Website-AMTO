@@ -1,0 +1,504 @@
+// =========================================================================
+// TATC Web React Design System Adaptation for Moodle 5.3 (Theme Boost)
+// Matches https://github.com/Kezhiareyva/tatcwebreact (index.css & dashboard.css)
+// =========================================================================
+
+:root {
+    --tatc-primary: #dc2626;
+    --tatc-primary-strong: #b91c1c;
+    --tatc-accent: #ef4444;
+    --tatc-bg-main: #f8fafc;
+    --tatc-surface: #ffffff;
+    --tatc-surface-hover: #f1f5f9;
+    --tatc-text-main: #0f172a;
+    --tatc-text-muted: #64748b;
+    --tatc-border: #e2e8f0;
+    --tatc-focus-ring: rgba(220, 38, 38, 0.15);
+}
+
+body, #page.drawers {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+    background-color: var(--tatc-bg-main) !important;
+    color: var(--tatc-text-main) !important;
+}
+
+// 1. TATC Frosted White Topbar (matching Home.jsx scrolled navbar)
+.navbar.fixed-top {
+    height: 76px !important;
+    background: rgba(255, 255, 255, 0.85) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border-bottom: 1px solid rgba(226, 232, 240, 0.8) !important;
+    box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.1) !important;
+    --mds-text-default: #0f172a !important;
+    --mds-text-subtle: #475569 !important;
+}
+
+.tatc-brand-link {
+    display: flex !important;
+    align-items: center !important;
+    text-decoration: none !important;
+}
+
+.tatc-brand-logo {
+    height: 38px;
+    width: auto;
+    object-fit: contain;
+    display: block;
+}
+
+.tatc-portal-link {
+    background: linear-gradient(135deg, #b91c1c, #dc2626) !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    font-size: 0.85rem !important;
+    border-radius: 8px !important;
+    padding: 7px 15px !important;
+    text-decoration: none !important;
+    border: none !important;
+    box-shadow: 0 8px 20px rgba(185, 28, 28, 0.18) !important;
+    transition: transform 0.16s ease, box-shadow 0.16s ease !important;
+}
+
+.tatc-portal-link:hover,
+.tatc-portal-link:focus {
+    color: #ffffff !important;
+    box-shadow: 0 10px 24px rgba(185, 28, 28, 0.25) !important;
+    transform: translateY(-1px) !important;
+}
+
+// 2. Primary navigation pills matching TATC Home nav
+.navbar.fixed-top .primary-navigation .mds-nav-pill,
+.navbar.fixed-top .mds-nav-pill,
+.navbar.fixed-top .mds-nav-pill:visited,
+.navbar.fixed-top .moremenu .nav-tabs .nav-link {
+    color: #0f172a !important;
+    font-weight: 500 !important;
+    font-size: 0.9rem !important;
+    border-radius: 999px !important;
+    border: 1px solid transparent !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    opacity: 0.88;
+    transition: all 0.2s ease !important;
+}
+
+.navbar.fixed-top .editmode-switch-form .mds-switch-label,
+.navbar.fixed-top #usernavigation .nav-link,
+.navbar.fixed-top #usernavigation .dropdown-toggle,
+.navbar.fixed-top #usernavigation .usertext,
+.navbar.fixed-top #usernavigation i.icon {
+    color: #0f172a !important;
+    font-weight: 600 !important;
+    transition: all 0.2s ease !important;
+}
+
+.navbar.fixed-top .primary-navigation .mds-nav-pill:hover,
+.navbar.fixed-top .primary-navigation .mds-nav-pill:focus,
+.navbar.fixed-top .primary-navigation .mds-nav-pill[aria-expanded="true"],
+.navbar.fixed-top .moremenu .nav-tabs .nav-link:hover {
+    background: rgba(220, 38, 38, 0.06) !important;
+    color: #dc2626 !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    opacity: 1;
+}
+
+.navbar.fixed-top .primary-navigation .mds-nav-pill.mds-nav-pill--selected,
+.navbar.fixed-top .primary-navigation .mds-nav-pill.mds-nav-pill--selected:visited,
+.navbar.fixed-top .moremenu .nav-tabs .nav-link.active {
+    background: rgba(220, 38, 38, 0.1) !important;
+    color: #dc2626 !important;
+    font-weight: 700 !important;
+    border: 1px solid rgba(220, 38, 38, 0.28) !important;
+    border-radius: 999px !important;
+    box-shadow: none !important;
+    opacity: 1;
+}
+
+.navbar.fixed-top .primary-navigation .mds-nav-pill.mds-nav-pill--selected *,
+.navbar.fixed-top .primary-navigation .mds-nav-pill:hover *,
+.navbar.fixed-top .moremenu .nav-tabs .nav-link.active *,
+.navbar.fixed-top .moremenu .nav-tabs .nav-link:hover * {
+    color: #dc2626 !important;
+}
+
+.navbar.fixed-top .usermenu .dropdown-toggle {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding: 5px 12px 5px 6px !important;
+    border-radius: 999px !important;
+    background: rgba(15, 23, 42, 0.05) !important;
+    border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+.navbar.fixed-top .usermenu .dropdown-toggle:hover,
+.navbar.fixed-top .usermenu .dropdown-toggle:focus {
+    background: rgba(15, 23, 42, 0.08) !important;
+}
+
+.navbar.fixed-top .userinitials {
+    background: #dc2626 !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    border-radius: 50% !important;
+    width: 26px !important;
+    height: 26px !important;
+}
+
+.navbar.fixed-top .dropdown-menu {
+    background: #ffffff !important;
+    border: 1px solid #e2e8f0 !important;
+    border-radius: 12px !important;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.1) !important;
+    padding: 6px !important;
+}
+
+.navbar.fixed-top .dropdown-menu .dropdown-item {
+    color: #0f172a !important;
+    font-weight: 500 !important;
+    font-size: 13.5px !important;
+    border-radius: 8px !important;
+    padding: 8px 12px !important;
+}
+
+.navbar.fixed-top .dropdown-menu .dropdown-item:hover,
+.navbar.fixed-top .dropdown-menu .dropdown-item:focus {
+    background: rgba(220, 38, 38, 0.08) !important;
+    color: #dc2626 !important;
+}
+
+#page.drawers {
+    margin-top: 76px !important;
+}
+
+#page-header .page-header-headings h1,
+.page-context-header h1 {
+    color: #0f172a !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.02em !important;
+}
+
+// 3. TATC Buttons & Form Controls (matching index.css lines 206-215)
+.btn-primary {
+    background: linear-gradient(135deg, #b91c1c, #dc2626) !important;
+    border: none !important;
+    border-radius: 10px !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    box-shadow: 0 8px 20px rgba(185, 28, 28, 0.18) !important;
+    transition: transform 0.16s ease, box-shadow 0.16s ease !important;
+}
+
+.btn-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #991b1b, #b91c1c) !important;
+    box-shadow: 0 10px 24px rgba(185, 28, 28, 0.28) !important;
+    transform: translateY(-1px) !important;
+}
+
+.btn-secondary, .btn-outline-secondary {
+    border-radius: 10px !important;
+    font-weight: 600 !important;
+    border: 1px solid var(--tatc-border) !important;
+    background: #ffffff !important;
+    color: var(--tatc-text-main) !important;
+}
+
+.btn-secondary:hover, .btn-outline-secondary:hover {
+    background: var(--tatc-surface-hover) !important;
+    border-color: #cbd5e1 !important;
+}
+
+.form-control:focus, .form-select:focus {
+    border-color: var(--tatc-primary) !important;
+    box-shadow: 0 0 0 4px var(--tatc-focus-ring) !important;
+}
+
+// 4. TATC Cards & Panels (matching dashboard.css .panel and .card)
+.card, .coursebox, .block {
+    background-color: var(--tatc-surface) !important;
+    border: 1px solid var(--tatc-border) !important;
+    border-radius: 15px !important;
+    box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05) !important;
+    transition: box-shadow 0.25s ease !important;
+}
+
+#region-main {
+    background: transparent !important;
+    border: none !important;
+}
+
+// 5. TATC Split-Screen Login Page (Telkom / TATC Red Theme)
+.pagelayout-login #page {
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+.pagelayout-login #page-footer {
+    display: none !important;
+}
+.amto-login-split {
+    min-height: 100vh;
+    width: 100%;
+    margin: 0 !important;
+}
+.amto-login-left {
+    background: linear-gradient(140deg, #881313 0%, #9b261e 52%, #b91c1c 100%) !important;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 64px 80px !important;
+    color: #ffffff;
+}
+.amto-left-circle-top {
+    position: absolute;
+    width: 520px;
+    height: 520px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.05);
+    top: -130px;
+    left: -130px;
+    pointer-events: none;
+}
+.amto-left-circle-bottom {
+    position: absolute;
+    width: 480px;
+    height: 480px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.045);
+    bottom: -140px;
+    right: -90px;
+    pointer-events: none;
+}
+.amto-left-inner {
+    position: relative;
+    z-index: 2;
+    max-width: 520px;
+    width: 100%;
+}
+.amto-brand-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 32px;
+}
+.amto-brand-badge {
+    background: #ffffff;
+    border-radius: 10px;
+    padding: 10px 18px;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+.amto-brand-lms {
+    font-size: 26px;
+    font-weight: 800;
+    color: #ffffff;
+    line-height: 1.15;
+}
+.amto-brand-sub {
+    font-size: 15.5px;
+    color: rgba(255, 255, 255, 0.9);
+    font-weight: 400;
+}
+.amto-lang-pill {
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.15);
+    padding: 5px;
+    border-radius: 999px;
+    margin-bottom: 28px;
+}
+.amto-lang-btn {
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.85);
+    padding: 6px 18px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+.amto-lang-btn.active {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+    font-weight: 700;
+}
+.amto-welcome-title {
+    color: #ffffff !important;
+    font-size: 38px;
+    font-weight: 800;
+    margin-bottom: 20px;
+    letter-spacing: -0.5px;
+}
+.amto-welcome-list {
+    padding-left: 20px;
+    margin: 0;
+    color: rgba(255, 255, 255, 0.95);
+    font-size: 15px;
+    line-height: 1.65;
+}
+.amto-welcome-list li {
+    margin-bottom: 12px;
+}
+.amto-login-right {
+    background: #ffffff !important;
+    min-height: 100vh;
+    padding: 32px 48px 20px !important;
+}
+.amto-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: #64748b !important;
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none !important;
+}
+.amto-back-link:hover {
+    color: #dc2626 !important;
+}
+.amto-login-center {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+}
+.amto-login-box {
+    width: 100%;
+    max-width: 390px;
+}
+.amto-form-title {
+    font-size: 24px;
+    font-weight: 800;
+    color: #0f172a !important;
+}
+.amto-form-subtitle {
+    font-size: 13.5px;
+    color: #64748b;
+}
+.tatc-field-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: #475569;
+    margin-bottom: 6px;
+}
+.amto-sso-btn {
+    width: 100%;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 12px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+    cursor: pointer;
+    margin-top: 20px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    transition: all 0.2s ease;
+}
+.amto-sso-btn:hover {
+    background: #f8fafc;
+    border-color: rgba(220, 38, 38, 0.35);
+}
+.amto-divider {
+    display: flex;
+    align-items: center;
+    text-align: center;
+    margin: 18px 0;
+    color: #94a3b8;
+    font-size: 12px;
+}
+.amto-divider::before,
+.amto-divider::after {
+    content: '';
+    flex: 1;
+    border-bottom: 1px solid #e2e8f0;
+}
+.amto-divider span {
+    padding: 0 10px;
+}
+.amto-input {
+    border-radius: 10px !important;
+    border: 1px solid #e2e8f0 !important;
+    background: #f8fafc !important;
+    padding: 11px 14px !important;
+    font-size: 14px !important;
+}
+.amto-input:focus {
+    background: #ffffff !important;
+    border-color: #dc2626 !important;
+    box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15) !important;
+}
+.amto-forgot-link {
+    font-size: 12.5px;
+    color: #dc2626 !important;
+    text-decoration: none;
+    font-weight: 600;
+}
+.amto-submit-btn {
+    background: linear-gradient(135deg, #b91c1c, #dc2626) !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    padding: 12px 18px !important;
+    border-radius: 10px !important;
+    border: none !important;
+    font-size: 14.5px !important;
+    box-shadow: 0 8px 20px rgba(185, 28, 28, 0.22) !important;
+}
+.amto-submit-btn:hover {
+    background: linear-gradient(135deg, #991b1b, #b91c1c) !important;
+}
+.amto-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 18px;
+    margin-top: 22px;
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+}
+.amto-lang-dropdown .dropdown-toggle,
+.amto-cookie-link {
+    color: #b91c1c !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    text-decoration: none !important;
+}
+.amto-no-account {
+    text-align: center;
+    color: #64748b;
+    font-size: 13px;
+}
+.amto-login-footer {
+    border-top: 1px solid #f1f5f9;
+    padding-top: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    color: #64748b;
+}
+.amto-login-footer-links {
+    display: flex;
+    gap: 16px;
+}
+.amto-login-footer-links a {
+    color: #475569 !important;
+    text-decoration: none;
+}
+/* amto-nav-compact: keep Kelas and Ujian tabs visible beside More */
+.navbar.fixed-top .primary-navigation .mds-nav-pill {
+    padding: 6px 10px !important;
+}

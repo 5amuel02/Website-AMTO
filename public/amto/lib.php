@@ -122,6 +122,13 @@ function amto_ensure_tables(): void {
                 // Column already exists
             }
         }
+        if (!isset($cols['video_url'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_repository} ADD COLUMN IF NOT EXISTS video_url VARCHAR(500) NOT NULL DEFAULT '' AFTER file_path");
+            } catch (Throwable $e) {
+                // Column already exists
+            }
+        }
         // Backfill SHA-256 checksums for existing repository files
         $existing_mods = $DB->get_records('amto_repository');
         foreach ($existing_mods as $em) {
@@ -189,6 +196,7 @@ function amto_ensure_tables(): void {
             passing_grade INT(10) NOT NULL DEFAULT 75,
             duration_mins INT(10) NOT NULL DEFAULT 60,
             exam_date VARCHAR(30) NOT NULL DEFAULT '2026-12-05',
+            allow_late INT(2) NOT NULL DEFAULT 1,
             assessor_name VARCHAR(150) NOT NULL DEFAULT 'Capt. Hendra Wijaya',
             status VARCHAR(40) NOT NULL DEFAULT 'Active',
             timecreated BIGINT(10) NOT NULL DEFAULT 0,
@@ -209,6 +217,12 @@ function amto_ensure_tables(): void {
             } catch (Throwable $e) {
             }
         }
+        if (!isset($ex_cols['allow_late'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_exams} ADD COLUMN IF NOT EXISTS allow_late INT(2) NOT NULL DEFAULT 1 AFTER exam_date");
+            } catch (Throwable $e) {
+            }
+        }
     }
 
     // 6. Table: amto_exam_results (Hasil Ujian & Nilai Assessment Peserta)
@@ -224,12 +238,21 @@ function amto_ensure_tables(): void {
             score INT(10) NOT NULL DEFAULT 0,
             passing_grade INT(10) NOT NULL DEFAULT 75,
             status VARCHAR(40) NOT NULL DEFAULT 'COMPETENT',
+            is_late INT(2) NOT NULL DEFAULT 0,
             notes TEXT DEFAULT NULL,
             assessed_by VARCHAR(150) NOT NULL DEFAULT 'Capt. Hendra Wijaya (R03 Assessor)',
             timecreated BIGINT(10) NOT NULL DEFAULT 0,
             PRIMARY KEY (id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
         $DB->execute($sql);
+    } else {
+        $er_late_cols = $DB->get_columns('amto_exam_results', false);
+        if (!isset($er_late_cols['is_late'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_exam_results} ADD COLUMN IF NOT EXISTS is_late INT(2) NOT NULL DEFAULT 0 AFTER status");
+            } catch (Throwable $e) {
+            }
+        }
     }
 
     // 7. Table: amto_logbooks (Practical Logbook Hangar & Presensi Praktik Peserta)
@@ -298,6 +321,7 @@ function amto_ensure_tables(): void {
             description TEXT DEFAULT NULL,
             attachment_path VARCHAR(255) NOT NULL DEFAULT '',
             deadline_at VARCHAR(40) NOT NULL,
+            allow_late INT(2) NOT NULL DEFAULT 1,
             passing_grade INT(10) NOT NULL DEFAULT 75,
             created_by VARCHAR(150) NOT NULL DEFAULT 'Admin TATC',
             status VARCHAR(30) NOT NULL DEFAULT 'Active',
@@ -305,6 +329,14 @@ function amto_ensure_tables(): void {
             PRIMARY KEY (id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
         $DB->execute($sql);
+    } else {
+        $asg_cols = $DB->get_columns('amto_assignments', false);
+        if (!isset($asg_cols['allow_late'])) {
+            try {
+                $DB->execute("ALTER TABLE {amto_assignments} ADD COLUMN IF NOT EXISTS allow_late INT(2) NOT NULL DEFAULT 1 AFTER deadline_at");
+            } catch (Throwable $e) {
+            }
+        }
     }
 
     // 7d. Table: amto_assignment_submissions (Pengumpulan Tugas Peserta & Nilai Assignment)
@@ -403,6 +435,83 @@ function amto_ensure_tables(): void {
     }
 
     amto_sync_cross_db();
+}
+
+/**
+ * Read the instructor choice for work after the deadline.
+ * 1 = still allowed, and the result is marked late. 0 = closed after the deadline.
+ */
+function amto_read_allow_late(): int {
+    return optional_param('allow_late', 0, PARAM_INT) === 1 ? 1 : 0;
+}
+
+function amto_assignment_is_past(object $assignment): bool {
+    $deadline = strtotime((string)($assignment->deadline_at ?? ''));
+    return $deadline !== false && time() > $deadline;
+}
+
+function amto_normalize_exam_deadline(string $raw): string {
+    $raw = str_replace('T', ' ', trim($raw));
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) {
+        return $raw . ' 23:59';
+    }
+    if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/', $raw)) {
+        return substr($raw, 0, 16);
+    }
+    return $raw;
+}
+
+function amto_exam_deadline_input(string $exam_date): string {
+    $exam_date = trim($exam_date);
+    if ($exam_date === '') {
+        return date('Y-m-d\T23:59', strtotime('+7 days'));
+    }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exam_date)) {
+        return $exam_date . 'T23:59';
+    }
+    return str_replace(' ', 'T', substr(str_replace('T', ' ', $exam_date), 0, 16));
+}
+
+function amto_exam_close_timestamp(object $exam): int {
+    $date = trim((string)($exam->exam_date ?? ''));
+    if ($date === '') {
+        return 0;
+    }
+    $date = str_replace('T', ' ', $date);
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        $date .= ' 23:59:59';
+    }
+    $close = strtotime($date);
+    return $close === false ? 0 : $close;
+}
+
+function amto_exam_is_past(object $exam): bool {
+    $close = amto_exam_close_timestamp($exam);
+    return $close > 0 && time() > $close;
+}
+
+function amto_exam_close_label(object $exam): string {
+    $close = amto_exam_close_timestamp($exam);
+    return $close > 0 ? date('Y-m-d H:i', $close) : trim((string)($exam->exam_date ?? ''));
+}
+
+function amto_late_work_allowed(object $record): bool {
+    return !empty($record->allow_late);
+}
+
+function amto_late_work_blocked(object $record, bool $is_exam = false): bool {
+    $past = $is_exam ? amto_exam_is_past($record) : amto_assignment_is_past($record);
+    return $past && !amto_late_work_allowed($record);
+}
+
+function amto_render_allow_late_field(?int $current = null): string {
+    $late = ($current === 1);
+    $html = '<div style="grid-column:1 / -1;">';
+    $html .= '<label class="tatc-label">Jika waktu sudah lewat</label>';
+    $html .= '<label style="display:block;font-size:13px;margin-bottom:4px;"><input type="radio" name="allow_late" value="0"' . ($late ? '' : ' checked') . '> Tidak bisa dikerjakan atau dikumpulkan lagi</label>';
+    $html .= '<label style="display:block;font-size:13px;"><input type="radio" name="allow_late" value="1"' . ($late ? ' checked' : '') . '> Masih bisa dikerjakan, dan statusnya menjadi Terlambat</label>';
+    $html .= '</div>';
+    return $html;
 }
 
 /**
@@ -1338,11 +1447,16 @@ function amto_render_shared_styles(): string {
 }
 .tatc-panel {
     background: #ffffff;
-    border: 1px solid #e2e8f0;
+    border: 1px solid rgba(226, 232, 240, 0.8);
     border-radius: 16px;
     padding: 24px;
     box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05);
     margin-bottom: 24px;
+    transition: box-shadow 0.4s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.tatc-panel:hover {
+    box-shadow: 0 12px 30px -4px rgba(15, 23, 42, 0.1);
+    border-color: rgba(220, 38, 38, 0.3);
 }
 .tatc-panel-header {
     display: flex;
@@ -1410,7 +1524,8 @@ function amto_render_shared_styles(): string {
     transition: all 0.16s ease;
 }
 .tatc-btn-red:hover {
-    background: linear-gradient(135deg, #991b1b, #b91c1c);
+    background: linear-gradient(135deg, #b91c1c, #dc2626);
+    box-shadow: 0 10px 24px rgba(185, 28, 28, 0.25);
     transform: translateY(-1px);
 }
 .tatc-btn-outline {
@@ -1429,9 +1544,9 @@ function amto_render_shared_styles(): string {
     transition: all 0.16s ease;
 }
 .tatc-btn-outline:hover {
-    background: #f1f5f9;
-    border-color: #94a3b8;
-    color: #0f172a !important;
+    background: rgba(254, 226, 226, 0.55);
+    border-color: #fca5a5;
+    color: #dc2626 !important;
 }
 .tatc-badge {
     display: inline-flex;
@@ -1623,7 +1738,7 @@ function amto_render_operational_dashboard(): string {
                         <span>Kelola Jadwal &amp; Batch</span>
                     </a>
                     <a href="/amto/repository.php" class="tatc-btn-outline" style="background:rgba(255,255,255,0.15); color:#ffffff !important; border-color:rgba(255,255,255,0.3);">
-                        <span>LMS Repository</span>
+                        <span>Kelas</span>
                     </a>
                 <?php elseif ($group === 'qa'): ?>
                     <a href="/amto/audit_log.php" class="tatc-btn-outline" style="background:#ffffff; color:#b91c1c !important; border:none; font-weight:700;">

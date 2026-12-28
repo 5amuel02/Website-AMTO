@@ -1,7 +1,7 @@
 # Website AMTO – TATC Integrated Training, Learning & Certification System
 
 Repositori resmi **Website AMTO (Aircraft Maintenance Training Organization) / Telkom University Aviation Training Center (TATC)** yang menggabungkan:
-1. **Moodle 5.3.1 E-Learning LMS (`Port 8080`)** — Ruang kelas digital, modul **Registrasi & Verifikasi Peserta AMTO**, **Jadwal & Batch Pelatihan**, serta **LMS Repository Modul CASR Part 147**.
+1. **Moodle 5.3.1 E-Learning LMS (`Port 8081`)** — Ruang kelas digital, modul **Registrasi & Verifikasi Peserta AMTO**, **Jadwal & Batch Pelatihan**, serta **LMS Repository Modul CASR Part 147**.
 2. **TATC Web Portal React (`tatcwebreact/` – `Port 5173` & API `Port 3001`)** — Portal depan (*Landing Page*, Berita, Mitra, Portal Peserta/Instruktur, BAP, dan Admin Console) yang terisolasi rapi di dalam sub-folder `tatcwebreact/` tanpa mengganggu sistem LMS utama.
 
 ---
@@ -10,7 +10,7 @@ Repositori resmi **Website AMTO (Aircraft Maintenance Training Organization) / T
 
 ```text
 Website-AMTO/ (C:\moodle\server\moodle)
-├── public/                                       # Web Root Moodle LMS (Port 8080)
+├── public/                                       # Web Root Moodle LMS (Port 8081)
 │   ├── amto/                                     # Modul Khusus AMTO Bulan 1-2 di dalam LMS:
 │   │   ├── registrasi.php                        # 1. Modul Registrasi & Verifikasi Berkas Peserta
 │   │   ├── jadwal.php                            # 2. Modul Program, Batch & Jadwal Pelatihan
@@ -40,6 +40,8 @@ Website-AMTO/ (C:\moodle\server\moodle)
 
 ---
 
+Catatan perubahan terbaru untuk semua divisi ada di [`CATATAN_PERUBAHAN_AMTO.md`](CATATAN_PERUBAHAN_AMTO.md). Setelah pull, baca catatan itu sebelum menyalakan server, terutama port LMS 8081 dan pemasangan gaya navbar.
+
 ## Cara Menjalankan Sistem (Untuk Tim Full-Stack & Security)
 
 ### 1. Menyalakan Seluruh Server Sekaligus (1-Klik)
@@ -53,7 +55,7 @@ npm run dev
 ```
 
 ### 2. Daftar URL & Akun Login Pengujian
-- **Moodle LMS (`http://localhost:8080/my/`)**
+- **Moodle LMS (`http://localhost:8081/my/`)**
   - **Username:** `admin` | **Password:** `Admin123@2`
 - **TATC Web Portal React (`http://localhost:5173/login`)**
   - **Super Admin:** `admin@tatc.id` | **Password:** `Admin123@2`

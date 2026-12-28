@@ -274,7 +274,7 @@ const ParticipantRegistration = () => {
               {lmsAccount ? 'TERDAFTAR & AKTIF DI LMS' : 'BELUM TERDAFTAR DI LMS E-LEARNING'}
             </span>
             <strong style={{ fontSize: '0.95rem', color: lmsAccount ? '#14532d' : '#78350f' }}>
-              Status Akun LMS E-Learning AMTO (localhost:8080)
+              Status Akun LMS E-Learning AMTO (localhost:8081)
             </strong>
           </div>
           <div style={{ fontSize: '0.86rem', color: lmsAccount ? '#166534' : '#92400e', lineHeight: 1.5 }}>
