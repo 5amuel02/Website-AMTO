@@ -1578,11 +1578,22 @@ export async function POST(request, context) {
     if (route === 'portal/amto-registration') {
       const session = await getSession();
       if (!session) return fail('Unauthorized', 401);
+      // SEC-Hardening (SCP-06 / SCP-07): Cegah role Read-Only Audit (QA / Manajemen) melakukan mutasi pendaftaran
+      assertNotReadOnlyAdmin(session);
       const data = await body(request);
+      const isStaffAdmin = ['SUPERADMIN', 'ADMIN'].includes(session.role);
+      const sessionEmail = String(session.email || '').trim().toLowerCase();
+      const requestedEmail = String(data.email || sessionEmail).trim().toLowerCase();
+
+      // SEC-Hardening (SCP-01 / IAM-03): Peserta non-admin hanya boleh mendaftar atas email akun miliknya sendiri
+      if (!isStaffAdmin && sessionEmail && requestedEmail !== sessionEmail) {
+        return fail('Akses ditolak (SCP-01): Email pendaftaran harus sesuai dengan email akun yang sedang login.', 403);
+      }
+
       const fullname = String(data.fullname || '').trim();
       const username = String(data.username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
       const nik = String(data.nik || '').trim();
-      const email = String(data.email || session.email || '').trim().toLowerCase();
+      const email = isStaffAdmin ? requestedEmail : (sessionEmail || requestedEmail);
       const phone = String(data.phone || '').trim();
       const organization = String(data.organization || 'Mandiri / Umum').trim();
       const amel_no = String(data.amel_no || '').trim();
@@ -1606,6 +1617,28 @@ export async function POST(request, context) {
       }
       const progName = `${sRows[0].batch_code} – ${sRows[0].program_name}`;
 
+      // SEC-Hardening (SCP-01 / IAM-03): Cegah klaim/pembajakan username milik akun Moodle atau pendaftar lain
+      const [ownerUserRows] = await pool.query(
+        `SELECT id, email FROM moodle.mdl_user
+          WHERE deleted = 0 AND LOWER(username) = LOWER(?)
+          LIMIT 1`,
+        [username]
+      ).catch(() => [[]]);
+      if (ownerUserRows[0] && String(ownerUserRows[0].email || '').trim().toLowerCase() !== email) {
+        return fail('Username tersebut sudah terdaftar atas email akun lain (SCP-01). Gunakan username milik Anda sendiri.', 409);
+      }
+      const [ownerRegRows] = await pool.query(
+        `SELECT id, email FROM moodle.mdl_amto_registrations
+          WHERE LOWER(status) NOT IN ('void', 'voided')
+            AND LOWER(username) = LOWER(?)
+            AND LOWER(email) <> LOWER(?)
+          LIMIT 1`,
+        [username, email]
+      ).catch(() => [[]]);
+      if (ownerRegRows[0]) {
+        return fail('Username tersebut sudah digunakan oleh pendaftar lain (SCP-01). Gunakan username yang berbeda.', 409);
+      }
+
       const [lastRows] = await pool.query('SELECT id FROM moodle.mdl_amto_registrations ORDER BY id DESC LIMIT 1').catch(() => [[]]);
       const nextNum = (lastRows[0]?.id ? Number(lastRows[0].id) : 0) + 1;
       const regNo = `REG-AMTO-2026-${String(nextNum).padStart(4, '0')}`;
@@ -1615,12 +1648,13 @@ export async function POST(request, context) {
       const docPendukung = (data.doc_pendukung && typeof data.doc_pendukung.arrayBuffer === 'function') ? await saveFile(data.doc_pendukung, 'documents') : '';
 
       const nowSec = Math.floor(Date.now() / 1000);
+      // SEC-Hardening (SCP-01 / IAM-03): Cocokkan status approved & password_hash hanya berdasarkan email pemilik akun sendiri
       const [approvedRows] = await pool.query(
         `SELECT id, password_hash FROM moodle.mdl_amto_registrations
           WHERE status = 'approved'
-            AND (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?))
+            AND LOWER(email) = LOWER(?)
           ORDER BY id ASC LIMIT 1`,
-        [email, username]
+        [email]
       ).catch(() => [[]]);
       if (rawPassword.length < 8 && !approvedRows[0]) {
         return fail('Kata sandi wajib minimal 8 karakter sesuai kebijakan keamanan IAM-03.', 422);
@@ -1629,14 +1663,30 @@ export async function POST(request, context) {
         ? (await bcrypt.hash(rawPassword, 10)).replace(/^\$2[ab]\$/, '$2y$')
         : String(approvedRows[0]?.password_hash || '');
 
-      // One person may register for several programs. Match only the same program.
+      // SEC-Hardening (SCP-01): Cegah tabrakan/penimpaan pendaftaran milik email lain lewat NIK yang sama pada batch yang sama
+      if (nik !== '') {
+        const [nikConflictRows] = await pool.query(
+          `SELECT id FROM moodle.mdl_amto_registrations
+            WHERE LOWER(status) NOT IN ('void', 'voided')
+              AND schedule_id = ?
+              AND nik = ?
+              AND LOWER(email) <> LOWER(?)
+            LIMIT 1`,
+          [scheduleId, nik, email]
+        ).catch(() => [[]]);
+        if (nikConflictRows[0]) {
+          return fail('NIK tersebut sudah terdaftar pada program ini menggunakan akun email lain.', 409);
+        }
+      }
+
+      // One person may register for several programs. Match only the same program & same owner email.
       const [existingPersonRows] = await pool.query(
         `SELECT * FROM moodle.mdl_amto_registrations
           WHERE LOWER(status) NOT IN ('void', 'voided')
             AND schedule_id = ?
-            AND (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) OR (nik = ? AND nik <> ''))
+            AND LOWER(email) = LOWER(?)
           ORDER BY id ASC LIMIT 1`,
-        [scheduleId, email, username, nik]
+        [scheduleId, email]
       ).catch(() => [[]]);
 
       let finalId = 0;
