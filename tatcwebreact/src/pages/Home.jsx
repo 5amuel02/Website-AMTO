@@ -218,7 +218,7 @@ function Home() {
               </div>
             ) : (
               <>
-                <Link to="/login" className="btn" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px', color: scrolled ? 'var(--primary-color)' : '#ffffff', border: `1px solid ${scrolled ? 'var(--primary-color)' : '#ffffff'}`, background: 'transparent' }}>Daftar Sekarang</Link>
+                <Link to="/login" target="_blank" rel="noopener noreferrer" className="btn" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px', color: scrolled ? 'var(--primary-color)' : '#ffffff', border: `1px solid ${scrolled ? 'var(--primary-color)' : '#ffffff'}`, background: 'transparent' }}>Daftar Sekarang</Link>
                 <Link to="/register" className="btn btn-primary" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px' }}>Cek Approved</Link>
               </>
             )}

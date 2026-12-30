@@ -536,6 +536,12 @@ async function generic(path, request, params) {
   return fail('Method tidak didukung.', 405);
 }
 
+const ALLOWED_REGISTER_CLASSES = new Set([
+  'Reguler',
+  'Matrikulasi Akademik',
+  'Matrikulasi Experience',
+]);
+
 async function register(request) {
   const ip = getClientIp(request);
   const rl = checkRateLimit(`register:${ip}`, 5, 900);
@@ -544,12 +550,25 @@ async function register(request) {
   const data = await body(request);
   const email = String(data.email || '').trim().toLowerCase();
   const password = String(data.password || '');
+  const confirmPassword = data.confirm_password !== undefined ? String(data.confirm_password) : null;
   const name = String(data.name || '').trim();
+  const phone = data.phone !== undefined ? String(data.phone || '').trim() : '';
+  const classType = data.class_type !== undefined ? String(data.class_type || '').trim() : '';
 
-  if (!email) return fail('Email valid wajib diisi.', 422);
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Email valid wajib diisi.', 422);
   if (!hasStrongPassword(password)) return fail('Kata sandi harus minimal 12 karakter dan mengandung huruf kecil, huruf besar, angka, serta simbol.', 422);
-  if (!name) return fail('Nama lengkap wajib diisi.', 422);
+  if (confirmPassword !== null && confirmPassword !== password) return fail('Sandi dan Ulang Sandi tidak cocok.', 422);
+  if (!name) return fail('Nama panjang wajib diisi.', 422);
+  if (data.phone !== undefined && !/^[0-9+\-\s()]{8,20}$/.test(phone)) return fail('Nomor telepon tidak valid (8–20 digit).', 422);
+  if (data.class_type !== undefined && !ALLOWED_REGISTER_CLASSES.has(classType)) return fail('Pilihan kelas tidak valid.', 422);
+
   const exists = await findUserByEmail(email); if (exists) return fail('Email sudah terdaftar.', 409);
+
+  let paymentProofUrl = null;
+  if (data.payment_proof && typeof data.payment_proof.arrayBuffer === 'function' && data.payment_proof.size > 0) {
+    paymentProofUrl = await saveFile(data.payment_proof, 'payments');
+  }
+
   const hash = await bcrypt.hash(password, 12); const pool = connection();
   const cols = await tableColumns('users');
   const payload = { email, password_hash: hash, role: 'PESERTA', status: 'ACTIVE' };
@@ -565,7 +584,22 @@ async function register(request) {
   const [r] = await pool.query(`INSERT INTO users (${keys.map(k => `\`${k}\``).join(',')}) VALUES (${keys.map(() => '?').join(',')})`, keys.map(k => payload[k]));
 
   const participantNumber = `P${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 1000)}`;
-  await pool.query('INSERT INTO participants (participant_number, full_name, email, status) VALUES (?, ?, ?, ?)', [participantNumber, name, email, 'ACTIVE']);
+  const participantCols = await tableColumns('participants');
+  const participantPayload = {
+    participant_number: participantNumber,
+    full_name: name,
+    email,
+    status: 'ACTIVE',
+  };
+  if (phone && participantCols.has('phone')) participantPayload.phone = phone;
+  if (classType && participantCols.has('class_type')) participantPayload.class_type = classType;
+  if (paymentProofUrl && participantCols.has('payment_proof_url')) participantPayload.payment_proof_url = paymentProofUrl;
+
+  const participantKeys = Object.keys(participantPayload).filter(k => participantCols.has(k));
+  await pool.query(
+    `INSERT INTO participants (${participantKeys.map(k => `\`${k}\``).join(',')}) VALUES (${participantKeys.map(() => '?').join(',')})`,
+    participantKeys.map(k => participantPayload[k])
+  );
 
   if (verifyToken) {
     try {
