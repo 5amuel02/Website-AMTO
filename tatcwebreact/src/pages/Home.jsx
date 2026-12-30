@@ -155,9 +155,9 @@ function Home() {
             <a href="#about" onClick={() => handleNavClick('about')} style={getNavItemStyle('about')}>About Us</a>
             <a href="#news" onClick={() => handleNavClick('news')} style={getNavItemStyle('news')}>News</a>
             <a href="#contacts" onClick={() => handleNavClick('contacts')} style={getNavItemStyle('contacts')}>Contacts</a>
-            {user && (
+            {user && user.role !== 'SUPERADMIN' && user.role !== 'ADMIN' && (
               <Link
-                to={user.role === 'SUPERADMIN' || user.role === 'ADMIN' ? '/admin/registrations' : '/portal/participant/registration'}
+                to="/portal/participant/registration"
                 style={getNavItemStyle('registrasi')}
               >
                 Registrasi &amp; Status
