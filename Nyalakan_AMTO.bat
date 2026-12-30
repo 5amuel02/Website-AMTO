@@ -32,6 +32,8 @@ if /I NOT "%PROJ_DIR%"=="C:\moodle\server\moodle" (
     robocopy "%PROJ_DIR%\public\lib\classes" "C:\moodle\server\moodle\public\lib\classes" /MIR /NFL /NDL /NJH /NJS /nc /ns /np >nul 2>&1
     copy /Y "%PROJ_DIR%\config.php"                        "C:\moodle\server\moodle\config.php" >nul 2>&1
     copy /Y "%PROJ_DIR%\public\lib\moodlelib.php"          "C:\moodle\server\moodle\public\lib\moodlelib.php" >nul 2>&1
+    if not exist "C:\moodle\server\moodle\scripts" mkdir "C:\moodle\server\moodle\scripts" >nul 2>&1
+    copy /Y "%PROJ_DIR%\scripts\apply_tatc_lms_theme.php"  "C:\moodle\server\moodle\scripts\apply_tatc_lms_theme.php" >nul 2>&1
     echo   OK - File terbaru sudah disinkronkan
 ) else (
     echo   OK - Sudah berjalan dari folder server langsung
@@ -71,6 +73,17 @@ for /L %%i in (1,1,15) do (
 )
 if !DB_READY!==0 (
     echo   OK - MariaDB dimulai ^(lanjut tanpa konfirmasi^)
+) else (
+    if exist "C:\moodle\server\php\php.exe" (
+        if exist "C:\moodle\server\moodle\scripts\apply_tatc_lms_theme.php" (
+            "C:\moodle\server\php\php.exe" "C:\moodle\server\moodle\scripts\apply_tatc_lms_theme.php"
+            if !errorlevel!==0 (
+                echo   OK - Tema LMS TATC diterapkan
+            ) else (
+                echo   PERINGATAN: Gagal menerapkan tema LMS TATC
+            )
+        )
+    )
 )
 echo.
 
