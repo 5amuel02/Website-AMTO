@@ -163,12 +163,14 @@ function Home() {
                 Registrasi &amp; Status
               </Link>
             )}
-            <a
-              href={user ? `${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/` : `${LMS_URL}/amto/sso.php?target=/my/`}
-              style={getNavItemStyle('lms')}
-            >
-              <span>LMS E-Learning</span>
-            </a>
+            {user && (
+              <a
+                href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/`}
+                style={getNavItemStyle('lms')}
+              >
+                <span>LMS E-Learning</span>
+              </a>
+            )}
           </div>
 
           {/* Right: User Greeting & Action Buttons */}
@@ -216,8 +218,8 @@ function Home() {
               </div>
             ) : (
               <>
-                <Link to="/login" className="btn" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px', color: scrolled ? 'var(--primary-color)' : '#ffffff', border: `1px solid ${scrolled ? 'var(--primary-color)' : '#ffffff'}`, background: 'transparent' }}>Log In</Link>
-                <Link to="/register" className="btn btn-primary" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px' }}>Sign Up</Link>
+                <Link to="/login" className="btn" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px', color: scrolled ? 'var(--primary-color)' : '#ffffff', border: `1px solid ${scrolled ? 'var(--primary-color)' : '#ffffff'}`, background: 'transparent' }}>Daftar Sekarang</Link>
+                <Link to="/register" className="btn btn-primary" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px' }}>Cek Approved</Link>
               </>
             )}
           </div>
@@ -236,17 +238,13 @@ function Home() {
               {banners[0]?.subtitle?.trim() || 'Category C IERA (Radio, Instrument, Electrical) Approved AMTO No.147D-19'}
             </p>
 
-            <div className="animate-fade-in-up delay-300" style={{ display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '2.5rem' }}>
-              {!user ? (
-                <Link to="/login" className="btn btn-primary" style={{ padding: '12px 32px', fontSize: '1.1rem' }}>
-                  Daftar Sekarang
-                </Link>
-              ) : (
+            {user && (
+              <div className="animate-fade-in-up delay-300" style={{ display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '2.5rem' }}>
                 <Link to={user.role === 'SUPERADMIN' || user.role === 'ADMIN' ? '/admin' : (user.role === 'INSTRUKTUR' ? '/portal/instructor' : '/portal/participant')} className="btn btn-primary" style={{ padding: '12px 32px', fontSize: '1.1rem' }}>
                   Masuk Dashboard
                 </Link>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </div>
 

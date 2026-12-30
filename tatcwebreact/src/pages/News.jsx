@@ -71,7 +71,9 @@ function News() {
             {user && (
               <Link to="/portal/participant/registration" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--navbar-text)', opacity: 0.88, padding: '6px 12px', borderRadius: '999px', textDecoration: 'none', fontSize: '0.9rem', fontWeight: '500', whiteSpace: 'nowrap', transition: 'all 0.2s' }}>Registrasi &amp; Status</Link>
             )}
-            <a href={user ? `${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/` : `${LMS_URL}/amto/sso.php?target=/my/`} style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--navbar-text)', opacity: 0.88, padding: '6px 12px', borderRadius: '999px', textDecoration: 'none', fontSize: '0.9rem', fontWeight: '500', whiteSpace: 'nowrap', transition: 'all 0.2s' }}>LMS E-Learning</a>
+            {user && (
+              <a href={`${LMS_URL}/amto/sso.php?email=${encodeURIComponent(user.email || '')}&role=${encodeURIComponent(user.role || 'PESERTA')}&target=/my/`} style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--navbar-text)', opacity: 0.88, padding: '6px 12px', borderRadius: '999px', textDecoration: 'none', fontSize: '0.9rem', fontWeight: '500', whiteSpace: 'nowrap', transition: 'all 0.2s' }}>LMS E-Learning</a>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}>
@@ -85,8 +87,8 @@ function News() {
               </div>
             ) : (
               <>
-                <Link to="/login" className="btn" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px', color: 'var(--primary-color)', border: '1px solid var(--primary-color)', background: 'transparent' }}>Log In</Link>
-                <Link to="/register" className="btn btn-primary" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px' }}>Sign Up</Link>
+                <Link to="/login" className="btn" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px', color: 'var(--primary-color)', border: '1px solid var(--primary-color)', background: 'transparent' }}>Daftar Sekarang</Link>
+                <Link to="/register" className="btn btn-primary" style={{ padding: '7px 18px', fontSize: '0.88rem', whiteSpace: 'nowrap', borderRadius: '8px' }}>Cek Approved</Link>
               </>
             )}
           </div>
